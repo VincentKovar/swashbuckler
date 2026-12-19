@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Swashbuckler</title>
+    <link rel="stylesheet" href="/local.css" />
+    <script type="module">
+      if (import.meta.env.DEV) {
+        // Local development uses the game's built-in fake Playground SDK.
+        window.__PLAYGROUND_PREVIEW__ = true;
+      } else {
+        // Public builds run standalone: no leaderboard, no outside SDK.
+        window.PlaygroundSDK = class {
+          init() {
+            return Promise.resolve();
+          }
+        };
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/index.tsx"></script>
+  </body>
+</html>

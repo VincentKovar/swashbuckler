@@ -1,0 +1,86 @@
+{
+  "schema": [
+    {
+      "name": "playerMaxHealth",
+      "type": "number",
+      "label": "Player Max Fortitude",
+      "default": 100,
+      "min": 50,
+      "max": 200,
+      "step": 10
+    },
+    {
+      "name": "playerMaxBreath",
+      "type": "number",
+      "label": "Player Max Breath",
+      "default": 100,
+      "min": 60,
+      "max": 160,
+      "step": 10
+    },
+    {
+      "name": "windupDuration",
+      "type": "number",
+      "label": "Attack Cue Duration (s)",
+      "default": 0.85,
+      "min": 0.55,
+      "max": 1.35,
+      "step": 0.05
+    },
+    {
+      "name": "parryWindow",
+      "type": "number",
+      "label": "Active Parry Window (s)",
+      "default": 0.45,
+      "min": 0.2,
+      "max": 0.75,
+      "step": 0.05
+    },
+    {
+      "name": "riposteWindow",
+      "type": "number",
+      "label": "Riposte Window (s)",
+      "default": 0.85,
+      "min": 0.5,
+      "max": 1.4,
+      "step": 0.05
+    },
+    {
+      "name": "earlyBlockDrain",
+      "type": "number",
+      "label": "Early Block Breath Drain",
+      "default": 28,
+      "min": 10,
+      "max": 50,
+      "step": 2
+    },
+    {
+      "name": "baseStrikeDamage",
+      "type": "number",
+      "label": "Neutral Strike Touché",
+      "default": 10,
+      "min": 4,
+      "max": 20,
+      "step": 2
+    },
+    {
+      "name": "riposteBonusDamage",
+      "type": "number",
+      "label": "Riposte Base Touché",
+      "default": 18,
+      "min": 10,
+      "max": 40,
+      "step": 2
+    }
+  ],
+  "values": {
+    "playerMaxHealth": 100,
+    "playerMaxBreath": 100,
+    "windupDuration": 0.85,
+    "parryWindow": 0.45,
+    "riposteWindow": 0.85,
+    "earlyBlockDrain": 28,
+    "baseStrikeDamage": 10,
+    "riposteBonusDamage": 18
+  }
+}

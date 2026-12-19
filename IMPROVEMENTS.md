@@ -130,3 +130,11 @@ A leaderboard fed by the browser can be faked. Restrict writes with security rul
 - Shareable result card with rank and score.
 - Ghost duels or a same-seed daily challenge to compare with friends.
 - Short gameplay clip for the game's page.
+
+## Known art issues
+
+The upside-down rapier bell, tangled hilt bars and spring-like arm are fixed. Still open:
+
+| Issue | Fix | Effort |
+|---|---|---|
+| Gloved hand is blocky, with stubby fingers | Reshape the hand as part of the gauntlet | M |

@@ -150,34 +150,34 @@ export function PlayerViewmodel({
 
   const shared = useMemo(() => getSharedAnatomyGeos(), []);
 
-  // Bespoke contoured viewmodel sleeve & gauntleted leather cuff (LatheGeometry)
+  // Plain gauntlet: forearm sleeve, flared leather cuff and two steel plates.
+  // Profiles are [radius, distance from the wrist toward the elbow].
   const localGeo = useMemo(() => {
-    const sleeve = new THREE.LatheGeometry(
-      [
-        new THREE.Vector2(0.052, -0.22),
-        new THREE.Vector2(0.068, -0.06),
-        new THREE.Vector2(0.066, 0.08),
-        new THREE.Vector2(0.054, 0.2),
-      ],
-      30,
-    );
-    sleeve.scale(1.04, 1.0, 0.92);
-    sleeve.computeVertexNormals();
-
-    const leatherCuff = new THREE.LatheGeometry(
-      [
-        new THREE.Vector2(0.058, -0.095),
-        new THREE.Vector2(0.049, -0.03),
-        new THREE.Vector2(0.044, 0.032),
-        new THREE.Vector2(0.047, 0.072),
-      ],
-      30,
-    );
-    leatherCuff.scale(1.06, 1.0, 0.86);
-    leatherCuff.computeVertexNormals();
-
-    return {sleeve, leatherCuff};
+    const lathe = (profile: [number, number][]) => {
+      const geo = new THREE.LatheGeometry(
+        profile.map(([r, y]) => new THREE.Vector2(r, y)),
+        32,
+      );
+      geo.computeVertexNormals();
+      return geo;
+    };
+    return {
+      forearm: lathe([[0, 0.05], [0.042, 0.06], [0.056, 0.22], [0.07, 0.42], [0.072, 0.62], [0, 0.63]]),
+      cuff: lathe([[0, 0], [0.036, 0.008], [0.043, 0.05], [0.058, 0.13], [0.074, 0.19], [0.066, 0.196], [0.05, 0.185]]),
+      wristPlate: lathe([[0.039, 0.012], [0.047, 0.018], [0.049, 0.05], [0.046, 0.058]]),
+      cuffPlate: lathe([[0.049, 0.064], [0.056, 0.07], [0.07, 0.14], [0.069, 0.152]]),
+    };
   }, []);
+
+  // Points the gauntlet from the wrist back toward the elbow
+  const forearmQuat = useMemo(
+    () =>
+      new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(0.05, -0.63, 0.775).normalize(),
+      ),
+    [],
+  );
 
   const steelMaps = useMemo(() => getHammeredSteelMaps(), []);
   const etchedMaps = useMemo(() => getSilverEtchedMaps(), []);
@@ -402,45 +402,20 @@ export function PlayerViewmodel({
   return (
     <group ref={rootRef}>
       <group ref={armRef}>
-        {/* Sculpted Contoured Musketeer Forearm Sleeve (LatheGeometry) */}
         <mesh
-          geometry={localGeo.sleeve}
+          geometry={localGeo.forearm}
           material={sleeveMat}
-          position={[0.02, -0.21, 0.25]}
-          rotation={[1.22, 0, -0.1]}
+          position={[0.004, -0.018, 0.02]}
+          quaternion={forearmQuat}
         />
-        {/* Braided Metallic Sleeve Band */}
-        <mesh
-          position={[0.012, -0.112, 0.132]}
-          rotation={[0.35, 0, 0]}
-          material={ornateSteelHiltMat}>
-          <torusGeometry args={[0.058, 0.0065, 12, 28]} />
-        </mesh>
-        {/* Flared Ruffled Linen Under-Cuff */}
-        {!usePlasmaBlade && (
-          <mesh
-            geometry={shared.ruffledCuff}
-            position={[0.01, -0.092, 0.105]}
-            rotation={[1.22, 0, -0.1]}>
-            <meshStandardMaterial color="#efe5d1" roughness={0.78} />
-          </mesh>
-        )}
 
         {/* Articulated Wrist + Stitched Leather Glove + Sculpted Weapon */}
         <group ref={wristRef}>
-          {/* Flared Stitched Leather Gauntlet Cuff */}
-          <mesh
-            geometry={localGeo.leatherCuff}
-            material={gloveLeatherMat}
-            position={[0.005, -0.055, 0.068]}
-            rotation={[1.22, 0, -0.08]}
-          />
-          <mesh
-            position={[0.008, -0.075, 0.095]}
-            rotation={[0.35, 0, 0]}
-            material={ornateSteelHiltMat}>
-            <torusGeometry args={[0.054, 0.0038, 10, 24]} />
-          </mesh>
+          <group position={[0.004, -0.018, 0.02]} quaternion={forearmQuat}>
+            <mesh geometry={localGeo.cuff} material={gloveLeatherMat} />
+            <mesh geometry={localGeo.wristPlate} material={beveledSteelMat} />
+            <mesh geometry={localGeo.cuffPlate} material={beveledSteelMat} />
+          </group>
 
           {/* Sculpted Stitched Leather Palm & Dorsum */}
           <mesh
@@ -551,37 +526,13 @@ export function PlayerViewmodel({
                 <sphereGeometry args={[0.012, 14, 12]} />
               </mesh>
               <mesh geometry={shared.knuckleBow} material={ornateSteelHiltMat} />
+              {/* Bell guard: domed toward the point, open toward the hand */}
               <mesh
                 geometry={shared.shellCup}
                 material={ornateSteelHiltMat}
-                position={[0, 0.02, 0]}
+                position={[0, 0.082, 0]}
+                rotation={[Math.PI, 0, 0]}
               />
-              <mesh
-                position={[-0.024, 0.036, 0]}
-                rotation={[0, Math.PI / 2, 0]}
-                material={ornateSteelHiltMat}>
-                <torusGeometry args={[0.024, 0.0042, 10, 24]} />
-              </mesh>
-              <mesh
-                position={[0.024, 0.036, 0]}
-                rotation={[0, Math.PI / 2, 0]}
-                material={ornateSteelHiltMat}>
-                <torusGeometry args={[0.024, 0.0042, 10, 24]} />
-              </mesh>
-              <mesh
-                position={[0, 0.052, 0.044]}
-                rotation={[0.42, 0, 0]}
-                material={ornateSteelHiltMat}>
-                <torusGeometry args={[0.048, 0.0052, 12, 32]} />
-              </mesh>
-              <mesh
-                position={[0, 0.088, 0.024]}
-                rotation={[0.28, 0, 0]}
-                material={ornateSteelHiltMat}>
-                <torusGeometry args={[0.032, 0.0042, 12, 28]} />
-              </mesh>
-              <mesh geometry={shared.sweptBar} material={ornateSteelHiltMat} />
-              <mesh geometry={shared.upperLoop} material={ornateSteelHiltMat} />
               {/* Gleaming Beveled Diamond-Section Steel Blade */}
               <mesh
                 geometry={shared.swordBlade}

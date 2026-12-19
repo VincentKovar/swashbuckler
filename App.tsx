@@ -23,6 +23,7 @@ import {
 } from './constants';
 import {Game} from './Game';
 import {loadProgress, saveProgress} from './progress';
+import {TUTORIAL_STEPS, TutorialCard} from './tutorial';
 import IsoldeFrenchMusic from './IsoldeFrenchMusic';
 import KaelNordicMusic from './KaelNordicMusic';
 import KyronSynthMusic from './KyronSynthMusic';
@@ -442,6 +443,9 @@ export default function App() {
     saved.difficulty,
   );
   const [clearedTiers, setClearedTiers] = useState(saved.clearedTiers);
+  const [isTutorial, setIsTutorial] = useState(false);
+  const [tutorialStep, setTutorialStep] = useState(0);
+  const tutorialDone = isTutorial && tutorialStep >= TUTORIAL_STEPS.length;
   const [difficultyPulse, setDifficultyPulse] = useState(true);
   const [unlockedByTier, setUnlockedByTier] = useState<
     Record<DifficultyMode, number>
@@ -638,6 +642,7 @@ export default function App() {
       prevLevelRef.current = clampedLevel;
       runWonRef.current = false;
       carryScoreRef.current = false;
+      setIsTutorial(false);
       Object.assign(sharedInputRef.current, createInitialInputSnapshot());
       if (
         typeof document !== 'undefined' &&
@@ -717,6 +722,29 @@ export default function App() {
   const resetGame = useCallback(() => {
     startRun(1, 0);
   }, [startRun]);
+
+  const startTutorial = useCallback(() => {
+    Object.assign(sharedInputRef.current, createInitialInputSnapshot());
+    (document.activeElement as HTMLElement | null)?.blur();
+    setIsGameMenuOpen(false);
+    setShowMobileVolumePop(false);
+    setTutorialStep(0);
+    setIsTutorial(true);
+    if (!lightingPinnedByUser) {
+      setLightingMode(getDuelistByLevel(1).defaultLighting);
+    }
+    setGameState((prev) => ({...prev, status: 'PLAYING'}));
+    setGameKey((prev) => prev + 1);
+  }, [lightingPinnedByUser]);
+
+  const leaveTutorial = useCallback(() => {
+    setIsTutorial(false);
+    setIsGameMenuOpen(false);
+    if (!lightingPinnedByUser) {
+      setLightingMode(getDuelistByLevel(selectedLevel).defaultLighting);
+    }
+    setGameState((prev) => ({...prev, status: 'START'}));
+  }, [lightingPinnedByUser, selectedLevel]);
 
   const selectTitleDifficulty = useCallback(
     (mode: DifficultyMode) => {
@@ -819,7 +847,7 @@ export default function App() {
   const musicPhase2 = gameState.status !== 'START' && hud.isPhase2;
 
   const activeDuelist = getDuelistByLevel(
-    gameState.status === 'START' ? selectedLevel : gameState.level,
+    gameState.status === 'START' ? selectedLevel : isTutorial ? 1 : gameState.level,
   );
   const useKyronSynth = activeDuelist.musicTrack === 'kyron_synth';
   const useKaelNordic = activeDuelist.musicTrack === 'kael_nordic';
@@ -882,7 +910,7 @@ export default function App() {
       ? LINE_CUE[hud.incomingLine]
       : null;
   // Squire: key box + edge glow. Musketeer: glow only. Grandmaster: read the blade.
-  const showCueBox = assistOn || difficulty === 'squire';
+  const showCueBox = isTutorial || assistOn || difficulty === 'squire';
   const showCueGlow = showCueBox || difficulty === 'musketeer';
   const flashIntensity = activeCue
     ? 0.55 + Math.abs(Math.sin(hud.cueProgress * Math.PI * 5)) * 0.45
@@ -1180,6 +1208,8 @@ export default function App() {
           key={gameKey}
           gameState={gameState}
           previewLevel={gameState.status === 'START' ? selectedLevel : undefined}
+          tutorial={isTutorial}
+          onTutorialStep={setTutorialStep}
           setGameState={setGameState}
           exitChat={exitChat}
           gameStateRef={gameStateRef}
@@ -1187,7 +1217,7 @@ export default function App() {
           touchRef={touchRef}
           isPaused={isGameMenuOpen || isHowToPlayOpen}
           assistOn={assistOn}
-          difficulty={difficulty}
+          difficulty={isTutorial ? 'squire' : difficulty}
           lightingMode={lightingMode}
           showTouchControls={showTouchControls}
           onHudUpdate={setHud}
@@ -1496,8 +1526,12 @@ export default function App() {
                   )}
               </div>
 
+              {isTutorial && (
+                <TutorialCard step={tutorialStep} touch={showTouchControls} />
+              )}
+
               {/* Brief 5s Non-Blocking Hint (hidden while a directional block flash or opening salute is active) */}
-              {showBriefHint && !activeCue && hud.phase !== 'intro' && !showTouchControls && (
+              {!isTutorial && showBriefHint && !activeCue && hud.phase !== 'intro' && !showTouchControls && (
                 <div className="absolute bottom-3 inset-x-0 flex justify-center">
                   <div className="px-3 py-1 rounded-full bg-slate-950/75 border border-slate-700/70 text-xs text-amber-100/90">
                     W / A / D / S to parry · Space for Quick Riposte · Click gold
@@ -1505,7 +1539,7 @@ export default function App() {
                   </div>
                 </div>
               )}
-              {showBriefHint && !activeCue && hud.phase !== 'intro' && showTouchControls && (
+              {!isTutorial && showBriefHint && !activeCue && hud.phase !== 'intro' && showTouchControls && (
                 <div className="absolute bottom-[184px] [@media(max-height:450px)]:bottom-[156px] inset-x-0 flex justify-center px-4">
                   <div className="px-2.5 py-1 rounded-lg bg-slate-950/75 border border-amber-400/50 text-[11px] text-amber-100 text-center">
                     Swipe pad to parry · Tap foe zones to riposte
@@ -1689,6 +1723,17 @@ export default function App() {
                   className="col-span-4 min-h-[48px] px-2 py-2 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 border border-amber-400/45 text-amber-100 font-bold text-xs flex items-center justify-center gap-1 transition-colors">
                   <Info size={15} />
                   <span>GUIDE</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    startTutorial();
+                  }}
+                  data-testid="tutorial-button"
+                  className="col-span-12 min-h-[40px] rounded-lg bg-zinc-900/90 hover:bg-zinc-800 border border-amber-400/45 text-amber-100 font-bold text-xs tracking-wide">
+                  TUTORIAL: LEARN THE MOVES
                 </button>
               </div>
 
@@ -1885,6 +1930,10 @@ export default function App() {
                 onClick={() => {
                   gameAudio.playCrispClick();
                   setIsGameMenuOpen(false);
+                  if (isTutorial) {
+                    startTutorial();
+                    return;
+                  }
                   startRun(
                     gameStateRef.current.level,
                     levelStartScoreRef.current,
@@ -1901,6 +1950,10 @@ export default function App() {
                   gameAudio.playCrispClick();
                   setIsGameMenuOpen(false);
                   setIsHowToPlayOpen(false);
+                  if (isTutorial) {
+                    leaveTutorial();
+                    return;
+                  }
                   setGameState((prev) => ({...prev, status: 'START'}));
                 }}
                 className="min-h-[46px] px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-100 font-bold text-sm flex items-center justify-center gap-1.5">
@@ -2086,6 +2139,41 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* TUTORIAL COMPLETE OVERLAY */}
+      {tutorialDone && gameState.status === 'PLAYING' && !isGameMenuOpen && (
+        <MenuOverlay tone="victory" zIndex={40}>
+          <div className="w-full max-w-sm flex flex-col items-center bg-[#14111c] border-2 border-emerald-400/80 rounded-xl p-5 gap-3 shadow-2xl">
+            <h2
+              className="text-2xl font-black text-emerald-300 text-center"
+              style={{fontFamily: THEME.fontDisplay}}>
+              TRAINING COMPLETE
+            </h2>
+            <p className="text-sm text-amber-100/85 text-center">
+              You can guard, riposte and read a feint.
+            </p>
+            <button
+              autoFocus
+              type="button"
+              onClick={() => {
+                gameAudio.playCrispClick();
+                startRun(1, 0);
+              }}
+              className="w-full min-h-[48px] rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black">
+              DUEL SIR ALDRIC
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                gameAudio.playCrispClick();
+                leaveTutorial();
+              }}
+              className="w-full min-h-[44px] rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-100 font-bold">
+              MAIN MENU
+            </button>
+          </div>
+        </MenuOverlay>
       )}
 
       {/* BOUT COMPLETE TRANSITION OVERLAY */}

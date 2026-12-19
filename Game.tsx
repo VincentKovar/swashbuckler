@@ -41,6 +41,7 @@ import {createReflectiveEnvTexture} from './PbrMaterials';
 import {getShipDeckMotion} from './PirateShipHighPoly';
 import type {KnightJointRefs} from './SirAldricHighPoly';
 import type {TouchState} from './TouchControls';
+import {TUTORIAL_STEPS} from './tutorial';
 import type {
   AttackLine,
   BodyZone,
@@ -112,6 +113,9 @@ interface SceneProps {
   showTouchControls: boolean;
   onHudUpdate: (hud: DuelHudState) => void;
   onBoutSummary?: (summary: BoutSummary) => void;
+  /** Guided lessons: no damage, score or progress. */
+  tutorial?: boolean;
+  onTutorialStep?: (step: number) => void;
 }
 
 function Scene({
@@ -129,12 +133,16 @@ function Scene({
   showTouchControls,
   onHudUpdate,
   onBoutSummary,
+  tutorial = false,
+  onTutorialStep,
 }: SceneProps) {
   const {camera, size, scene, gl} = useThree();
   const level =
     gameState.status === 'START' && previewLevel
       ? previewLevel
-      : (gameState.level ?? 1);
+      : tutorial
+        ? 1
+        : (gameState.level ?? 1);
   const duelist = getDuelistByLevel(level);
   const diffProfile = DIFFICULTY_PRESETS[difficulty];
   const isFinalBout = level >= DUELIST_ROSTER.length;
@@ -337,6 +345,7 @@ function Scene({
     clockSeconds: 0,
     hudSyncTimer: 0,
     finished: false,
+    tutorialStep: 0,
   });
 
   // Sync Scene lighting, fog & procedural PBR reflection env map
@@ -502,6 +511,8 @@ function Scene({
     ): number => {
       const c = combatRef.current;
       const base = duelist.neutralDelay * diffProfile.neutralDelayMult;
+      // Leave time to read the next lesson
+      if (tutorial) return 1.8;
 
       if (reason === 'introDone') {
         return (duelist.id === 'kyron' ? 0.34 : 0.42) * diffProfile.neutralDelayMult;
@@ -554,7 +565,7 @@ function Scene({
           return Math.max(0.22, base);
       }
     },
-    [diffProfile.neutralDelayMult, duelist.id, duelist.neutralDelay],
+    [diffProfile.neutralDelayMult, duelist.id, duelist.neutralDelay, tutorial],
   );
 
   const beginEnemyWindup = useCallback(
@@ -562,6 +573,25 @@ function Scene({
       const c = combatRef.current;
       const baseWindup = getConfig('windupDuration');
       const assistSlow = assistOn ? 1.18 : 1.0;
+
+      if (tutorial) {
+        const lesson = TUTORIAL_STEPS[c.tutorialStep];
+        if (!lesson) return;
+        c.phase = 'windup';
+        c.incomingLine = lesson.line;
+        c.exposedZones = [];
+        c.windupElapsed = 0;
+        c.windupDuration = lesson.feint ? 2.6 : 2.2;
+        c.cueStartedAt = c.clockSeconds;
+        c.latchedGuard = 'none';
+        c.latchedAt = -10;
+        c.hasFeint = lesson.feint;
+        c.feintTriggered = false;
+        c.feintTargetLine = lesson.feint ? 'rightFlank' : null;
+        c.swingSfxPlayed = false;
+        emitHud(true);
+        return;
+      }
 
       // Start or continue a Phase 2 Signature Combo sequence
       let line: AttackLine;
@@ -689,6 +719,7 @@ function Scene({
       duelist.windupFactor,
       emitHud,
       pickNextAttackLine,
+      tutorial,
     ],
   );
 
@@ -714,6 +745,11 @@ function Scene({
       }
 
       const isRiposte = c.phase === 'riposte';
+      if (tutorial && !isRiposte) {
+        setFeedback('WAIT FOR HIS ATTACK', 'slate');
+        emitHud(false);
+        return;
+      }
       c.strikeCooldown = isRiposte ? 0.28 : 0.36;
       c.cameraLungeZ = isRiposte ? -0.38 : -0.22;
       // Dynamic FOV punch on strike/riposte lunges
@@ -728,6 +764,22 @@ function Scene({
         gameAudio.playPlasmaSwing(isRiposte ? 1.18 : 0.96);
       } else {
         gameAudio.playFootstepStone();
+      }
+
+      if (tutorial) {
+        c.exposedZones = [];
+        c.phase = 'enemyHit';
+        c.phaseTimer = 0.5;
+        c.cameraShake = 0.055;
+        c.hitFlinchTimer = 0.32;
+        c.hitFlinchZone = zone;
+        gameAudio.playFencingTouch(true);
+        spawnSparks([ZONE_META[zone].pos[0], ZONE_META[zone].pos[1], -1.25], 24, true);
+        setFeedback('TOUCHÉ! WELL STRUCK', 'gold');
+        c.tutorialStep += 1;
+        onTutorialStep?.(c.tutorialStep);
+        emitHud(true);
+        return;
       }
 
       if (isRiposte) {
@@ -1019,6 +1071,8 @@ function Scene({
       setFeedback,
       setGameState,
       spawnSparks,
+      tutorial,
+      onTutorialStep,
     ],
   );
 
@@ -1455,6 +1509,8 @@ function Scene({
       }
     }
 
+    if (tutorial) c.playerBreath = c.playerMaxBreath;
+
     // 3. Duel State Machine
     if (c.phase === 'intro') {
       if (!c.introSfxPlayed) {
@@ -1658,6 +1714,36 @@ function Scene({
         const holdingCorrectGuard = c.activeGuard === neededGuard;
 
         c.totalDefenses += 1;
+
+        if (tutorial) {
+          c.incomingLine = null;
+          c.latchedGuard = 'none';
+          c.feintTriggered = false;
+          c.phase = 'neutral';
+          c.phaseTimer = computeNeutralDelay('playerHit');
+          if (reactedDuringCue || holdingCorrectGuard) {
+            c.clashFlashTimer = 0.16;
+            c.clashFlashPos = [0.08, 1.44, -0.38];
+            spawnSparks([0.08, 1.44, -0.38], 42, true);
+            playBladeClash(0);
+            if (TUTORIAL_STEPS[c.tutorialStep]?.title === 'Riposte') {
+              c.exposedZones = LINE_EXPOSED_ZONES[line];
+              c.phase = 'riposte';
+              c.riposteMax = 6;
+              c.riposteRemaining = 6;
+              setFeedback('PARRIED! NOW STRIKE', 'gold');
+            } else {
+              setFeedback('PARRIED! WELL DONE', 'gold');
+              c.tutorialStep += 1;
+              onTutorialStep?.(c.tutorialStep);
+            }
+          } else {
+            gameAudio.playErrorBuzz();
+            setFeedback('NOT QUITE. TRY THAT AGAIN', 'slate');
+          }
+          emitHud(true);
+          return;
+        }
 
         if (reactedDuringCue || holdingCorrectGuard) {
           const forgivingBout =
@@ -2677,6 +2763,8 @@ export function Game({
   showTouchControls,
   onHudUpdate,
   onBoutSummary,
+  tutorial,
+  onTutorialStep,
 }: {
   gameState: GameState;
   previewLevel?: number;
@@ -2692,6 +2780,8 @@ export function Game({
   showTouchControls: boolean;
   onHudUpdate: (hud: DuelHudState) => void;
   onBoutSummary?: (summary: BoutSummary) => void;
+  tutorial?: boolean;
+  onTutorialStep?: (step: number) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useInput(containerRef, {enabled: true, externalInputRef});
@@ -2762,6 +2852,8 @@ export function Game({
                   showTouchControls={showTouchControls}
                   onHudUpdate={onHudUpdate}
                   onBoutSummary={onBoutSummary}
+                  tutorial={tutorial}
+                  onTutorialStep={onTutorialStep}
                 />
               </Physics>
 

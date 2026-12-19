@@ -346,6 +346,7 @@ function Scene({
     hudSyncTimer: 0,
     finished: false,
     tutorialStep: 0,
+    tutorialBreathSpent: false,
   });
 
   // Sync Scene lighting, fog & procedural PBR reflection env map
@@ -576,7 +577,7 @@ function Scene({
 
       if (tutorial) {
         const lesson = TUTORIAL_STEPS[c.tutorialStep];
-        if (!lesson) return;
+        if (!lesson || lesson.breath) return;
         c.phase = 'windup';
         c.incomingLine = lesson.line;
         c.exposedZones = [];
@@ -1509,7 +1510,28 @@ function Scene({
       }
     }
 
-    if (tutorial) c.playerBreath = c.playerMaxBreath;
+    if (tutorial) {
+      if (!TUTORIAL_STEPS[c.tutorialStep]?.breath) {
+        c.playerBreath = c.playerMaxBreath;
+      } else if (!c.tutorialBreathSpent) {
+        // Drain faster than in a duel so the lesson stays short
+        if (c.activeGuard !== 'none') c.playerBreath -= 14 * dt;
+        c.playerBreath = Math.max(15, c.playerBreath);
+        if (c.playerBreath <= c.playerMaxBreath * 0.5) {
+          c.tutorialBreathSpent = true;
+          setFeedback('NOW LET GO AND RECOVER', 'gold');
+          emitHud(true);
+        }
+      } else {
+        c.playerBreath = Math.max(15, c.playerBreath);
+        if (c.activeGuard === 'none' && c.playerBreath >= c.playerMaxBreath * 0.9) {
+          setFeedback('BREATH RECOVERED!', 'gold');
+          c.tutorialStep += 1;
+          onTutorialStep?.(c.tutorialStep);
+          emitHud(true);
+        }
+      }
+    }
 
     // 3. Duel State Machine
     if (c.phase === 'intro') {

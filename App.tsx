@@ -2151,7 +2151,7 @@ export default function App() {
               TRAINING COMPLETE
             </h2>
             <p className="text-sm text-amber-100/85 text-center">
-              You can guard, riposte and read a feint.
+              You can guard, riposte, read a feint and manage your Breath.
             </p>
             <button
               autoFocus

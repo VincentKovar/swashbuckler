@@ -21,12 +21,70 @@ Then open http://localhost:5173.
 - Public builds skip the fake leaderboard and Playground SDK.
 - Seven-lesson tutorial, including Breath.
 - Rapier bell and hilt fixed; arm replaced with a gauntlet.
+- Bout 1 art upgrade (2026-12-23): resculpted Sir Aldric, courtyard, rapier and glove, with Poly Haven textures. The glove and sword also appear in the other bouts.
+
+## Art upgrade
+
+**Status (2026-12-23): paused.** Bout 1 is the finished sample. The look has not been approved yet for the other five bouts, which keep the old rivals and arenas. Style: painterly realism.
+
+### Where things are
+
+| File | Holds |
+|---|---|
+| `sculpt.ts` | Mesh tools: `loft` (plates, cloth, columns), `sweep` (tubes), `blade`, `sdfMesh` (hands), `merge`, `place`, `mirrorX`, `boxUV` |
+| `hands.ts` | Player glove and knight gauntlets |
+| `artMaterials.ts` | `scanned()` for photo textures, `forged()` for metal, and the reflection image |
+| `SirAldricHighPoly.tsx`, `CastleCourtyardHighPoly.tsx` | Models to copy for the next rival and arena |
+| `HighPolyOpponents.tsx`, the other `*HighPoly.tsx` files | Old art still to replace |
+| `Game.tsx` | `COURTYARD_LIGHT`, `PostEffects`, `QUALITY_LEVELS`, `SlowFrameWatch` |
+| `public/CREDITS.md` | Source and license of every download |
+
+### Rules
+
+- Don't move joint positions or the `bladeBase` and `bladeTip` anchors. Combat animates and measures them in code.
+- Loft rings are `[y, halfWidth, frontDepth, backDepth, zOffset?]`. Angle 0 faces +Z.
+- In fist space the grip runs along +Y, the forearm leaves toward +Z, and the back of the hand faces +X.
+- Merge geometry per material and build it once (see `cached` in the Bout 1 files).
+- Use CC0 downloads only and add each one to `public/CREDITS.md`. The plan was 10 to 25 MB for all six arenas and Bout 1 uses about 10, so reuse textures.
+- The post-processing composer turns off the renderer's tone mapping. Each arena needs `ToneMapping` in its effects, or bright areas clip to white. Only the courtyard has it so far.
+
+### Next steps
+
+1. Decide whether the Bout 1 look is right.
+2. Extend `isCourtyard` in `Game.tsx` to the other arenas: tone mapping, light balance, quality levels. Kael's cavern clips worst.
+3. Rebuild one rival and arena at a time.
+4. Try it on a real phone.
+
+### Checking the art
+
+- **Overlapping plates:** look from close up and from the sides. Clipping at the hips was invisible from the game camera.
+- **Lighting:** check Noon, Afternoon, Midnight and Fog.
+- **Other arenas:** in the browser's local storage, set `unlockedByTier.squire` to 6 in `swashbuckler-progress-v1`, then reload. Put it back afterwards.
+- **Speed:** don't trust frame rates from an embedded or background browser pane, which slows pages down. Time whole frames in the console instead, on the dev server:
+
+```js
+const url = performance.getEntriesByType('resource').map((r) => r.name).find((n) => /three_fiber/.test(n));
+const fiber = await import(url);
+const {gl} = [...fiber._roots.values()][0].store.getState();
+const ctx = gl.getContext();
+const times = [];
+for (let i = 0; i < 150; i++) {
+  const start = performance.now();
+  fiber.advance(start / 1000);
+  ctx.bindFramebuffer(ctx.FRAMEBUFFER, null);
+  ctx.readPixels(0, 0, 1, 1, ctx.RGBA, ctx.UNSIGNED_BYTE, new Uint8Array(4)); // waits for the GPU
+  gl.resetState();
+  if (i >= 30) times.push(performance.now() - start);
+}
+times.sort((a, b) => a - b)[60]; // median in ms; 60 fps needs under 16.7
+```
+
+Measured this way at 1440x900 on the development Mac, the title screen took about 15 ms at full quality, against 8 ms with the old art. Results vary by a few ms, so alternate versions when comparing. The courtyard lowers its own detail when it stays under 45 fps, so check the canvas size first: 1800x1125 is full quality at that window size on a high-density screen.
 
 ## To revisit
 
 - Difficulty and attack signals: right for now.
 - Impact of Breath in real bouts: do players come close to running out, and is the 75% riposte bonus noticeable?
-- Blocky player hand (see IMPROVEMENTS.md, "Known art issues").
 - Other ideas: practice mode, settings and reduced motion, title logo and boss portraits.
 
 ## Before publishing the game
@@ -36,8 +94,8 @@ Then open http://localhost:5173.
 
 ## Not yet tested
 
-Touch controls, sound, the plasma sword with the new gauntlet, tutorial retry and pause-menu restart, and the Phase II and rally fixes.
+Touch controls on a real phone, sound, tutorial retry and pause-menu restart, and the rally fix. A scripted Bout 1 reached Phase II and victory, but the Phase II title-screen fix was not checked.
 
 ## Type check
 
-`npx tsc --noEmit` reports 11 `BufferAttribute` errors. They do not stop the build.
+`npx tsc --noEmit` runs clean.

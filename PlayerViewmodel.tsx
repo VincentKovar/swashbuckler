@@ -5,14 +5,26 @@ import type {MutableRefObject} from 'react';
 import React, {useMemo, useRef} from 'react';
 import * as THREE from 'three';
 import {getSharedAnatomyGeos} from './AnatomicalGeometries';
+import {forged, scanned} from './artMaterials';
 import type {BladeTrackAnchors} from './BladeRibbonTrail';
+import {buildDuelingGlove} from './hands';
 import {
   getBrocadeVelvetMaps,
   getCarbonExoMaps,
-  getHammeredSteelMaps,
   getSilverEtchedMaps,
-  getStitchedLeatherMaps,
 } from './PbrMaterials';
+import {
+  blade,
+  bump,
+  loft,
+  type LoftOptions,
+  loftRim,
+  merge,
+  place,
+  smoothstep,
+  sweep,
+  type Vec3,
+} from './sculpt';
 import type {BodyZone, GuardDirection} from './types';
 
 // Pre-allocated scratch math objects (zero allocations inside useFrame)
@@ -69,55 +81,102 @@ const GUARD_POSES: Record<
   },
 };
 
-/**
- * Articulated 3-phalanx leather finger wrapping naturally around the weapon hilt.
- */
-function ArticulatedFinger({
-  basePos,
-  baseRot,
-  lengths,
-  curls,
-  radius,
-  material,
-}: {
-  basePos: [number, number, number];
-  baseRot: [number, number, number];
-  lengths: [number, number, number];
-  curls: [number, number, number];
-  radius: number;
-  material: THREE.Material;
-}) {
-  return (
-    <group position={basePos} rotation={baseRot}>
-      <mesh material={material}>
-        <sphereGeometry args={[radius * 1.12, 14, 12]} />
-      </mesh>
-      <group rotation={[curls[0], 0, 0]}>
-        <mesh position={[0, lengths[0] * 0.5, 0]} material={material}>
-          <capsuleGeometry args={[radius, lengths[0] * 0.65, 8, 16]} />
-        </mesh>
-        <group position={[0, lengths[0], 0]} rotation={[curls[1], 0, 0]}>
-          <mesh position={[0, lengths[1] * 0.5, 0]} material={material}>
-            <capsuleGeometry args={[radius * 0.9, lengths[1] * 0.65, 8, 14]} />
-          </mesh>
-          <group position={[0, lengths[1], 0]} rotation={[curls[2], 0, 0]}>
-            <mesh position={[0, lengths[2] * 0.45, 0]} material={material}>
-              <capsuleGeometry
-                args={[radius * 0.8, lengths[2] * 0.6, 8, 14]}
-              />
-            </mesh>
-          </group>
-        </group>
-      </group>
-    </group>
+/** Direction from the wrist back to the elbow. */
+const FOREARM: Vec3 = [0.05, -0.63, 0.775];
+
+let armGeometry: ReturnType<typeof buildArm> | null = null;
+
+/** Glove, cuff and sleeve. Rings run from the wrist toward the elbow. */
+function buildArm() {
+  const cuff: LoftOptions = {
+    rings: [[0.0, 0.033, 0.033, 0.033], [0.03, 0.036, 0.036, 0.036], [0.08, 0.046, 0.046, 0.046], [0.135, 0.062, 0.062, 0.062], [0.18, 0.072, 0.072, 0.072]],
+    nu: 96, nv: 40, thick: 0.0028, uv: 7,
+    disp: (a, v) => 0.0016 * Math.sin(v * 34 + Math.sin(a * 2)) * (1 - smoothstep(0.1, 0.5, v)) + 0.0012 * Math.sin(a * 5 + 1) * v,
+    lift: (a, v) => v * v * 0.014 * Math.cos(a * 2),
+    shade: (_a, v) => 0.8 + 0.2 * smoothstep(0, 0.4, v),
+  };
+  const plate = (y0: number, y1: number, r0: number, r1: number): LoftOptions => ({
+    rings: [[y0, r0, r0, r0], [(y0 + y1) / 2, (r0 + r1) / 2 + 0.001, (r0 + r1) / 2 + 0.001, (r0 + r1) / 2 + 0.001], [y1, r1, r1, r1]],
+    arc: [-1.5, 1.7], nu: 60, nv: 12, thick: 0.0016,
+    disp: (a) => 0.003 * bump(a - 0.1, 0.16),
+    lift: (a, v) => (v > 0.5 ? 0.012 : 0.008) * bump(a - 0.1, 0.5),
+  });
+  const plates = [plate(0.004, 0.042, 0.0375, 0.0415), plate(0.036, 0.082, 0.0405, 0.0505), plate(0.075, 0.142, 0.0485, 0.0675)];
+  const seam = (v: number) => loftRim({...cuff, rings: cuff.rings.map(([y, r]) => [y * v, r + 0.0012, r + 0.0012, r + 0.0012])}, 1, 0.0011);
+  const folds = (a: number, v: number) =>
+    0.0045 * Math.sin(v * 30 + Math.sin(a * 2 + v * 5) * 1.6) * (0.4 + 0.6 * Math.abs(Math.sin(a * 1.5 + v * 3))) + 0.003 * Math.sin(a * 3 + v * 12);
+  const {glove, plates: handPlates} = buildDuelingGlove(FOREARM);
+  return {
+    glove,
+    handPlates,
+    cuff: loft(cuff),
+    // Plates are turned to the top of the wrist, where the player sees them.
+    plates: place(merge(...plates.map((p) => loft(p))), [0, 0, 0], [0, Math.PI, 0]),
+    brass: merge(
+      loftRim(cuff, 1, 0.0026),
+      ...plates.map((p) => place(loftRim(p, 1, 0.0024), [0, 0, 0], [0, Math.PI, 0])),
+    ),
+    seam: seam(0.94),
+    sleeve: loft({
+      rings: [[0.1, 0.045, 0.045, 0.045], [0.2, 0.066, 0.066, 0.066], [0.34, 0.077, 0.077, 0.077], [0.62, 0.084, 0.084, 0.084]],
+      nu: 80, nv: 70, uv: 5, disp: folds,
+      shade: (a, v) => 0.78 + 60 * folds(a, v),
+    }),
+  };
+}
+
+let rapierGeometry: ReturnType<typeof buildRapier> | null = null;
+
+/** Swept-hilt rapier, in the grip's local space with the blade along +Y. */
+function buildRapier() {
+  const shell: LoftOptions = {
+    rings: [[0.052, 0.063, 0.063, 0.063], [0.064, 0.0615, 0.0615, 0.0615], [0.081, 0.051, 0.051, 0.051], [0.093, 0.034, 0.034, 0.034], [0.099, 0.013, 0.013, 0.013]],
+    nu: 144, nv: 26, thick: 0.0016,
+    disp: (a, v) => (0.0036 * Math.abs(Math.cos(a * 6)) ** 0.6 - 0.0018) * (1 - smoothstep(0.5, 0.95, v)),
+    lift: (a, v) => -0.005 * Math.abs(Math.cos(a * 6)) ** 0.7 * (1 - v) ** 2,
+    shade: (a, v) => 0.62 + 0.38 * Math.abs(Math.cos(a * 6)) ** 0.35 + 0.2 * v,
+  };
+  const taper = (thin: number, thick: number) => (t: number) => thin + (thick - thin) * Math.sin(Math.PI * t);
+  const ball = (r: number, at: Vec3) => place(new THREE.SphereGeometry(r, 22, 16), at);
+  const steel = [
+    loft(shell),
+    // Knuckle bow
+    sweep([[0, 0.03, -0.012], [0, 0.026, -0.056], [0, -0.012, -0.083], [0, -0.066, -0.076], [0, -0.108, -0.045], [0, -0.122, -0.012]], taper(0.0036, 0.0056), {seg: 60, flat: 0.8}),
+    // Quillons, curling opposite ways
+    sweep([[-0.108, -0.004, -0.004], [-0.098, 0.012, -0.002], [-0.06, 0.03, 0], [0, 0.028, 0], [0.06, 0.026, 0], [0.098, 0.044, 0.002], [0.108, 0.06, 0.004]], (t) => 0.0046 + 0.0022 * Math.abs(t - 0.5) * 2, {seg: 72, sides: 14}),
+  ];
+  for (const side of [1, -1]) {
+    // Swept bars joining the shell to the grip
+    steel.push(sweep([[side * 0.012, 0.02, 0.006], [side * 0.04, 0.012, 0.014], [side * 0.062, 0.03, 0.012], [side * 0.06, 0.056, 0.004]], taper(0.003, 0.0044), {seg: 36, sides: 10}));
+  }
+  const pommel: LoftOptions = {
+    rings: [[-0.172, 0, 0, 0], [-0.169, 0.007, 0.007, 0.007], [-0.163, 0.0065, 0.0065, 0.0065], [-0.156, 0.018, 0.018, 0.018], [-0.141, 0.0245, 0.0245, 0.0245], [-0.126, 0.019, 0.019, 0.019], [-0.118, 0.0115, 0.0115, 0.0115]],
+    nu: 96, nv: 40,
+    disp: (a, v) => 0.0016 * Math.cos(a * 12) * bump(v - 0.62, 0.22),
+  };
+  const collar = (y: number) => loft({rings: [[y - 0.005, 0.0145, 0.0145, 0.0145], [y, 0.0185, 0.0185, 0.0185], [y + 0.005, 0.0145, 0.0145, 0.0145]], nu: 36, nv: 10});
+  const brass = merge(
+    loft(pommel), collar(-0.114), collar(0.018), loftRim(shell, 0, 0.0021),
+    ball(0.0092, [-0.109, -0.009, -0.004]), ball(0.0092, [0.109, 0.065, 0.004]),
   );
+  const twist = (a: number, v: number) => a + v * 88;
+  const grip = loft({
+    rings: [[-0.114, 0.0125, 0.0125, 0.0125], [-0.05, 0.0178, 0.0168, 0.0168], [0.018, 0.0138, 0.0138, 0.0138]],
+    nu: 28, nv: 130, uv: 9,
+    disp: (a, v) => 0.0011 * Math.sin(twist(a, v)), shade: (a, v) => 0.72 + 0.28 * Math.sin(twist(a, v)),
+  });
+  const edge = blade({
+    length: 1.11,
+    width: (t) => 0.0142 * (1 - 0.5 * t) * Math.sqrt(1 - smoothstep(0.9, 1, t) * 0.999),
+    thickness: (t) => 0.0046 * (1 - 0.5 * t) * (1 - smoothstep(0.93, 1, t) * 0.9),
+    fuller: {depth: 0.6, width: 0.34, end: 0.46},
+  });
+  return {steel: merge(...steel), brass, grip, edge};
 }
 
 /**
- * Smooth High-Poly First-Person Viewmodel:
- * Zero primitive cylinders or boxes — sculpted forearm sleeve, flared ruffled cuff,
- * articulated stitched leather glove with 5 multi-segment fingers, and ornate
- * swept-hilt steel sword (or sculpted ergonomic titanium yellow plasma blade in Bout 6).
+ * First-person sword arm: sculpted dueling glove and sleeve with a swept-hilt
+ * rapier, or a plasma blade in Bout 6.
  */
 export function PlayerViewmodel({
   guardRef,
@@ -150,38 +209,20 @@ export function PlayerViewmodel({
 
   const shared = useMemo(() => getSharedAnatomyGeos(), []);
 
-  // Plain gauntlet: forearm sleeve, flared leather cuff and two steel plates.
-  // Profiles are [radius, distance from the wrist toward the elbow].
-  const localGeo = useMemo(() => {
-    const lathe = (profile: [number, number][]) => {
-      const geo = new THREE.LatheGeometry(
-        profile.map(([r, y]) => new THREE.Vector2(r, y)),
-        32,
-      );
-      geo.computeVertexNormals();
-      return geo;
-    };
-    return {
-      forearm: lathe([[0, 0.05], [0.042, 0.06], [0.056, 0.22], [0.07, 0.42], [0.072, 0.62], [0, 0.63]]),
-      cuff: lathe([[0, 0], [0.036, 0.008], [0.043, 0.05], [0.058, 0.13], [0.074, 0.19], [0.066, 0.196], [0.05, 0.185]]),
-      wristPlate: lathe([[0.039, 0.012], [0.047, 0.018], [0.049, 0.05], [0.046, 0.058]]),
-      cuffPlate: lathe([[0.049, 0.064], [0.056, 0.07], [0.07, 0.14], [0.069, 0.152]]),
-    };
-  }, []);
+  const arm3d = useMemo(() => (armGeometry ??= buildArm()), []);
+  const rapier = useMemo(() => (rapierGeometry ??= buildRapier()), []);
 
   // Points the gauntlet from the wrist back toward the elbow
   const forearmQuat = useMemo(
     () =>
       new THREE.Quaternion().setFromUnitVectors(
         new THREE.Vector3(0, 1, 0),
-        new THREE.Vector3(0.05, -0.63, 0.775).normalize(),
+        new THREE.Vector3(...FOREARM).normalize(),
       ),
     [],
   );
 
-  const steelMaps = useMemo(() => getHammeredSteelMaps(), []);
   const etchedMaps = useMemo(() => getSilverEtchedMaps(), []);
-  const leatherMaps = useMemo(() => getStitchedLeatherMaps(), []);
   const fabricMaps = useMemo(() => getBrocadeVelvetMaps(), []);
   const carbonMaps = useMemo(() => getCarbonExoMaps(), []);
 
@@ -197,29 +238,29 @@ export function PlayerViewmodel({
           : fabricMaps.roughnessMap,
         metalness: usePlasmaBlade ? 0.86 : 0.08,
         roughness: usePlasmaBlade ? 0.28 : 0.78,
-        clearcoat: usePlasmaBlade ? 0.45 : 0.05,
+        clearcoat: usePlasmaBlade ? 0.45 : 0,
+        vertexColors: true,
         envMapIntensity: usePlasmaBlade ? 1.5 : 0.7,
       }),
     [carbonMaps, fabricMaps, usePlasmaBlade],
   );
 
-  const gloveLeatherMat = useMemo(
+  const gloveMat = useMemo(
     () =>
-      new THREE.MeshPhysicalMaterial({
-        color: usePlasmaBlade ? '#334155' : '#644a34',
-        map: usePlasmaBlade ? carbonMaps.map : leatherMaps.map,
-        bumpMap: usePlasmaBlade ? carbonMaps.bumpMap : leatherMaps.bumpMap,
-        bumpScale: usePlasmaBlade ? 0.014 : 0.02,
-        roughnessMap: usePlasmaBlade
-          ? carbonMaps.roughnessMap
-          : leatherMaps.roughnessMap,
-        metalness: usePlasmaBlade ? 0.78 : 0.05,
-        roughness: usePlasmaBlade ? 0.3 : 0.58,
-        clearcoat: usePlasmaBlade ? 0.38 : 0.12,
-        clearcoatRoughness: 0.46,
-        envMapIntensity: usePlasmaBlade ? 1.5 : 0.85,
-      }),
-    [carbonMaps, leatherMaps, usePlasmaBlade],
+      usePlasmaBlade
+        ? forged('#334155', 0.3, {map: carbonMaps.map})
+        : scanned('leather', {color: '#a87d58', relief: 0.8}),
+    [carbonMaps, usePlasmaBlade],
+  );
+  const metals = useMemo(
+    () => ({
+      steel: forged('#b9bfc7', 0.24),
+      blade: forged('#dfe5ec', 0.16),
+      brass: forged('#c8963e', 0.25),
+      grip: scanned('leather', {color: '#6b4632'}),
+      thread: new THREE.MeshStandardMaterial({color: '#d8bf92', roughness: 0.8}),
+    }),
+    [],
   );
 
   const ornateSteelHiltMat = useMemo(
@@ -238,23 +279,6 @@ export function PlayerViewmodel({
         side: THREE.DoubleSide,
       }),
     [etchedMaps],
-  );
-
-  const beveledSteelMat = useMemo(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#f1f5f9',
-        map: steelMaps.map,
-        bumpMap: steelMaps.bumpMap,
-        bumpScale: 0.006,
-        roughnessMap: steelMaps.roughnessMap,
-        metalness: 0.98,
-        roughness: 0.13,
-        clearcoat: 0.6,
-        clearcoatRoughness: 0.1,
-        envMapIntensity: 1.95,
-      }),
-    [steelMaps],
   );
 
   const curPos = useRef(new THREE.Vector3(...GUARD_POSES.none.armPos));
@@ -402,143 +426,30 @@ export function PlayerViewmodel({
   return (
     <group ref={rootRef}>
       <group ref={armRef}>
-        <mesh
-          geometry={localGeo.forearm}
-          material={sleeveMat}
-          position={[0.004, -0.018, 0.02]}
-          quaternion={forearmQuat}
-        />
-
-        {/* Articulated Wrist + Stitched Leather Glove + Sculpted Weapon */}
+        {/* Wrist, glove and weapon */}
         <group ref={wristRef}>
-          <group position={[0.004, -0.018, 0.02]} quaternion={forearmQuat}>
-            <mesh geometry={localGeo.cuff} material={gloveLeatherMat} />
-            <mesh geometry={localGeo.wristPlate} material={beveledSteelMat} />
-            <mesh geometry={localGeo.cuffPlate} material={beveledSteelMat} />
+          <group position={[0.006, -0.03, 0.03]} quaternion={forearmQuat}>
+            <mesh geometry={arm3d.sleeve} material={sleeveMat} />
+            <mesh geometry={arm3d.cuff} material={gloveMat} />
+            <mesh geometry={arm3d.plates} material={metals.steel} />
+            <mesh geometry={arm3d.brass} material={metals.brass} />
+            <mesh geometry={arm3d.seam} material={metals.thread} />
+          </group>
+          {/* Glove space is centered on the sword grip */}
+          <group position={[0, -0.016, -0.062]}>
+            <mesh geometry={arm3d.glove} material={gloveMat} />
+            <mesh geometry={arm3d.handPlates} material={metals.steel} />
           </group>
 
-          {/* Sculpted Stitched Leather Palm & Dorsum */}
-          <mesh
-            geometry={shared.palm}
-            material={gloveLeatherMat}
-            position={[0.005, -0.012, -0.008]}
-            rotation={[0.42, 0.18, -0.12]}
-            scale={[1.1, 1.08, 1.1]}
-          />
-          {/* Raised Leather Back-of-Hand Seam Ribs */}
-          {[-0.018, 0.0, 0.018].map((rx) => (
-            <mesh
-              key={rx}
-              position={[0.012 + rx * 0.9, 0.005, -0.005]}
-              rotation={[0.42, 0.18, -0.12]}
-              material={gloveLeatherMat}>
-              <capsuleGeometry args={[0.0042, 0.048, 6, 10]} />
-            </mesh>
-          ))}
-
-          {/* 5 Articulated Stitched-Leather Fingers wrapping the grip & finger ring */}
-          <ArticulatedFinger
-            basePos={[-0.032, 0.004, -0.012]}
-            baseRot={[0.18, 0.35, 0.65]}
-            lengths={[0.032, 0.026, 0.02]}
-            curls={[0.45, 0.55, 0.35]}
-            radius={0.0125}
-            material={gloveLeatherMat}
-          />
-          <ArticulatedFinger
-            basePos={[-0.02, 0.032, -0.048]}
-            baseRot={[0.25, 0.18, 0.25]}
-            lengths={[0.034, 0.026, 0.02]}
-            curls={[0.52, 0.85, 0.68]}
-            radius={0.0108}
-            material={gloveLeatherMat}
-          />
-          <ArticulatedFinger
-            basePos={[0.002, 0.018, -0.055]}
-            baseRot={[0.42, 0.1, 0.12]}
-            lengths={[0.035, 0.026, 0.019]}
-            curls={[0.92, 1.05, 0.85]}
-            radius={0.0106}
-            material={gloveLeatherMat}
-          />
-          <ArticulatedFinger
-            basePos={[0.022, 0.0, -0.052]}
-            baseRot={[0.48, 0.05, 0.06]}
-            lengths={[0.032, 0.024, 0.018]}
-            curls={[0.98, 1.08, 0.88]}
-            radius={0.0098}
-            material={gloveLeatherMat}
-          />
-          <ArticulatedFinger
-            basePos={[0.036, -0.018, -0.045]}
-            baseRot={[0.52, 0.0, 0.0]}
-            lengths={[0.026, 0.02, 0.016]}
-            curls={[1.02, 1.1, 0.88]}
-            radius={0.0088}
-            material={gloveLeatherMat}
-          />
-
           {!usePlasmaBlade ? (
-            /* ORNATE ENGRAVED SWEPT-HILT STEEL SWORD */
             <group position={[0, 0.036, -0.062]}>
+              <mesh geometry={rapier.steel} material={metals.steel} />
+              <mesh geometry={rapier.brass} material={metals.brass} />
+              <mesh geometry={rapier.grip} material={metals.grip} />
               <mesh
-                geometry={shared.urnPommel}
-                material={ornateSteelHiltMat}
-                position={[0, -0.128, 0]}
-              />
-              <mesh position={[0, -0.168, 0]} material={ornateSteelHiltMat}>
-                <sphereGeometry args={[0.009, 14, 12]} />
-              </mesh>
-              <mesh geometry={shared.contouredGrip} position={[0, -0.048, 0]}>
-                <meshStandardMaterial color="#24130b" roughness={0.75} />
-              </mesh>
-              <mesh
-                geometry={shared.helicalWire}
-                material={ornateSteelHiltMat}
-                position={[0, -0.048, 0]}
-              />
-              <mesh
-                position={[0, -0.105, 0]}
-                rotation={[Math.PI / 2, 0, 0]}
-                material={ornateSteelHiltMat}>
-                <torusGeometry args={[0.017, 0.0038, 10, 22]} />
-              </mesh>
-              <mesh
-                position={[0, 0.01, 0]}
-                rotation={[Math.PI / 2, 0, 0]}
-                material={ornateSteelHiltMat}>
-                <torusGeometry args={[0.017, 0.0038, 10, 22]} />
-              </mesh>
-              <mesh
-                geometry={shared.sQuillons}
-                material={ornateSteelHiltMat}
-                position={[0, 0.012, 0]}
-                scale={[0.92, 0.92, 0.92]}
-              />
-              <mesh
-                position={[-0.142, 0.052, 0.015]}
-                material={ornateSteelHiltMat}>
-                <sphereGeometry args={[0.012, 14, 12]} />
-              </mesh>
-              <mesh
-                position={[0.142, 0.052, -0.015]}
-                material={ornateSteelHiltMat}>
-                <sphereGeometry args={[0.012, 14, 12]} />
-              </mesh>
-              <mesh geometry={shared.knuckleBow} material={ornateSteelHiltMat} />
-              {/* Bell guard: domed toward the point, open toward the hand */}
-              <mesh
-                geometry={shared.shellCup}
-                material={ornateSteelHiltMat}
-                position={[0, 0.082, 0]}
-                rotation={[Math.PI, 0, 0]}
-              />
-              {/* Gleaming Beveled Diamond-Section Steel Blade */}
-              <mesh
-                geometry={shared.swordBlade}
-                material={beveledSteelMat}
+                geometry={rapier.edge}
+                material={metals.blade}
                 position={[0, 0.04, 0]}
-                scale={[1, 0.94, 1]}
               />
               {/* World-space Ribbon Trail Anchors */}
               <object3D

@@ -2,8 +2,16 @@
 /* eslint-disable */
 import {Canvas, useFrame, useThree} from '@react-three/fiber';
 import {Html} from '@react-three/drei';
-import {Bloom, EffectComposer} from '@react-three/postprocessing';
+import {
+  Bloom,
+  EffectComposer,
+  N8AO,
+  SMAA,
+  ToneMapping,
+  Vignette,
+} from '@react-three/postprocessing';
 import {Physics} from '@react-three/rapier';
+import {ToneMappingMode} from 'postprocessing';
 import type {MutableRefObject} from 'react';
 import React, {
   Component,
@@ -37,6 +45,7 @@ import {
   type FloatingDamageSystemHandle,
 } from './FloatingDamageNumber';
 import {InputSnapshot, useInput} from './input';
+import {loadCloisterEnvironment} from './artMaterials';
 import {createReflectiveEnvTexture} from './PbrMaterials';
 import {getShipDeckMotion} from './PirateShipHighPoly';
 import type {KnightJointRefs} from './SirAldricHighPoly';
@@ -147,6 +156,8 @@ function Scene({
   const diffProfile = DIFFICULTY_PRESETS[difficulty];
   const isFinalBout = level >= DUELIST_ROSTER.length;
   const profile = LIGHTING_PRESETS[lightingMode];
+  const courtyard =
+    duelist.arenaType === 'courtyard' ? COURTYARD_LIGHT[lightingMode] : null;
 
   const opponentRef = useRef<THREE.Group | null>(null);
   const swordArmRef = useRef<THREE.Group | null>(null);
@@ -361,10 +372,21 @@ function Scene({
 
     const envTex = createReflectiveEnvTexture(lightingMode);
     scene.environment = envTex;
+    let cancelled = false;
+    if (duelist.arenaType === 'courtyard') {
+      // The painted map stands in until the photographed cloister has loaded.
+      loadCloisterEnvironment()
+        .then((cloister) => {
+          if (cancelled) return;
+          scene.environment = cloister;
+          scene.environmentIntensity = COURTYARD_LIGHT[lightingMode].reflections;
+        })
+        .catch((err) => console.warn('Courtyard reflections unavailable', err));
+    }
     return () => {
-      if (scene.environment === envTex) {
-        scene.environment = null;
-      }
+      cancelled = true;
+      scene.environment = null;
+      scene.environmentIntensity = 1;
       envTex.dispose();
     };
   }, [duelist.arenaType, lightingMode, profile, scene, gl]);
@@ -2543,16 +2565,16 @@ function Scene({
       {/* Dynamic Arena Lighting Rig */}
       <ambientLight
         color={profile.ambientColor}
-        intensity={profile.ambientIntensity}
+        intensity={profile.ambientIntensity * (courtyard?.fill ?? 1)}
       />
       <hemisphereLight
         color={profile.hemiSkyColor}
         groundColor={profile.hemiGroundColor}
-        intensity={profile.hemiIntensity}
+        intensity={profile.hemiIntensity * (courtyard?.fill ?? 1)}
       />
       <directionalLight
-        position={profile.sunPos}
-        intensity={profile.sunIntensity}
+        position={courtyard?.sunPos ?? profile.sunPos}
+        intensity={profile.sunIntensity * (courtyard?.sun ?? 1)}
         color={profile.sunColor}
         castShadow
         shadow-mapSize={[2048, 2048]}
@@ -2759,6 +2781,97 @@ class CanvasErrorBoundary extends Component {
   }
 }
 
+/**
+ * Courtyard light, balanced for photographed reflections: the cloister image
+ * supplies the soft fill, so flat ambient light drops and shadows gain depth.
+ */
+const COURTYARD_LIGHT: Record<
+  LightingMode,
+  {reflections: number; fill: number; sun: number; sunPos?: [number, number, number]}
+> = {
+  noon: {reflections: 0.9, fill: 0.2, sun: 1.4},
+  sunset: {reflections: 0.7, fill: 0.16, sun: 1.15, sunPos: [-7.5, 13.5, 6.5]},
+  midnight: {reflections: 0.12, fill: 0.55, sun: 0.9},
+  fog: {reflections: 0.6, fill: 0.3, sun: 0.8},
+};
+
+/** Courtyard detail levels, best first. Slower devices settle further down. */
+const QUALITY_LEVELS: {dpr: number | [number, number]; contactShadows: boolean}[] = [
+  {dpr: [1, 1.25], contactShadows: true},
+  {dpr: 1, contactShadows: true},
+  {dpr: 1, contactShadows: false},
+  {dpr: 0.75, contactShadows: false},
+];
+
+/**
+ * Reports when the frame rate stays under 45 for three seconds. It never asks
+ * for more detail again, so quality cannot flicker up and down mid-bout.
+ */
+function SlowFrameWatch({level, onSlow}: {level: number; onSlow: () => void}) {
+  const sample = useRef({settle: 0, time: 0, frames: 0});
+  useEffect(() => {
+    sample.current = {settle: 2, time: 0, frames: 0};
+  }, [level]);
+  useFrame((_, delta) => {
+    const s = sample.current;
+    if (delta > 0.5) return; // The tab was in the background.
+    if (s.settle > 0) {
+      s.settle -= delta;
+      return;
+    }
+    s.time += delta;
+    s.frames++;
+    if (s.time < 3) return;
+    if (s.frames / s.time < 45) onSlow();
+    s.time = 0;
+    s.frames = 0;
+  });
+  return null;
+}
+
+/**
+ * Final image treatment. The composer switches off the renderer's own tone
+ * mapping, so the cinematic version restores it and adds contact shadows.
+ */
+function PostEffects({cinematic, contactShadows}: {cinematic: boolean; contactShadows: boolean}) {
+  if (!cinematic) {
+    return (
+      <EffectComposer key="basic" multisampling={4}>
+        <Bloom
+          luminanceThreshold={1}
+          luminanceSmoothing={0.9}
+          intensity={0.55}
+          mipmapBlur
+        />
+      </EffectComposer>
+    );
+  }
+  return (
+    <EffectComposer key="cinematic" multisampling={0}>
+      {contactShadows ? (
+        <N8AO
+          aoRadius={0.5}
+          distanceFalloff={0.6}
+          intensity={2.4}
+          quality="performance"
+          halfRes
+        />
+      ) : (
+        <></>
+      )}
+      <Bloom
+        luminanceThreshold={1.6}
+        luminanceSmoothing={0.6}
+        intensity={0.4}
+        mipmapBlur
+      />
+      <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+      <Vignette offset={0.28} darkness={0.5} />
+      <SMAA />
+    </EffectComposer>
+  );
+}
+
 const INITIAL_CAMERA_CONFIG = {
   fov: getConfig('fov'),
   near: 0.1,
@@ -2809,6 +2922,20 @@ export function Game({
   const inputRef = useInput(containerRef, {enabled: true, externalInputRef});
   const [webGlAvailable, setWebGlAvailable] = useState(canCreateWebGLContext);
 
+  const shownLevel =
+    gameState.status === 'START' && previewLevel
+      ? previewLevel
+      : tutorial
+        ? 1
+        : (gameState.level ?? 1);
+  const isCourtyard = getDuelistByLevel(shownLevel).arenaType === 'courtyard';
+  const [qualityLevel, setQualityLevel] = useState(0);
+  const quality = QUALITY_LEVELS[isCourtyard ? qualityLevel : 0];
+  const lowerQuality = useCallback(
+    () => setQualityLevel((q) => Math.min(q + 1, QUALITY_LEVELS.length - 1)),
+    [],
+  );
+
   const createGlRenderer = useCallback(
     (defaultProps: Record<string, unknown>) => {
       try {
@@ -2850,7 +2977,7 @@ export function Game({
         <CanvasErrorBoundary>
           <Canvas
             shadows
-            dpr={[1, 1.25]}
+            dpr={quality.dpr}
             camera={INITIAL_CAMERA_CONFIG}
             gl={createGlRenderer}>
             <Suspense fallback={null}>
@@ -2879,14 +3006,13 @@ export function Game({
                 />
               </Physics>
 
-              <EffectComposer multisampling={4}>
-                <Bloom
-                  luminanceThreshold={1}
-                  luminanceSmoothing={0.9}
-                  intensity={0.55}
-                  mipmapBlur
-                />
-              </EffectComposer>
+              <PostEffects
+                cinematic={isCourtyard}
+                contactShadows={quality.contactShadows}
+              />
+              {isCourtyard && (
+                <SlowFrameWatch level={qualityLevel} onSlow={lowerQuality} />
+              )}
             </Suspense>
           </Canvas>
         </CanvasErrorBoundary>

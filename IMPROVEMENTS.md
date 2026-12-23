@@ -133,8 +133,9 @@ A leaderboard fed by the browser can be faked. Restrict writes with security rul
 
 ## Known art issues
 
-The upside-down rapier bell, tangled hilt bars and spring-like arm are fixed. Still open:
+The upside-down rapier bell, tangled hilt bars, spring-like arm and blocky hand are fixed. Still open:
 
 | Issue | Fix | Effort |
 |---|---|---|
-| Gloved hand is blocky, with stubby fingers | Reshape the hand as part of the gauntlet | M |
+| Bouts 2 to 6 still use the old, simpler art | Rebuild each rival and arena in the Bout 1 style | L |
+| Bright areas clip to white outside the courtyard | Extend the courtyard's tone mapping to the other arenas | S |

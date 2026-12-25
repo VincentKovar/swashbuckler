@@ -91,6 +91,7 @@ Measured this way at 1440x900 on the development Mac, the title screen took abou
 - Difficulty and attack signals: right for now.
 - Impact of Breath in real bouts: do players come close to running out, and is the 75% riposte bonus noticeable?
 - Other ideas: practice mode, settings and reduced motion, title logo and boss portraits.
+- **Clipping when opponents move (later round of fixes):** some of the rivals' movements pass through their own bodies. For example, Vane's arm goes through his chest when he swings. Check every rival's swings, not just Vane's.
 
 ## Before publishing the game
 

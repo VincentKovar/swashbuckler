@@ -11,7 +11,7 @@ import {forged, scanned} from './artMaterials';
 import {block, tint} from './CastleCourtyardHighPoly';
 import {barrelShape, buildBracket, buildGlassArt, buildLantern, buildMoonArt, HangingAlleyLantern, timberBeam} from './MoonlitAlleyHighPoly';
 import {getOceanSurfaceMaps, getSailCanvasMaps} from './PbrMaterials';
-import {loft, type LoftOptions, merge, normalize, place, seededRandom, sweep, type Vec3} from './sculpt';
+import {boxUV, loft, type LoftOptions, merge, normalize, place, seededRandom, sweep, type Vec3} from './sculpt';
 import type {LightingMode} from './types';
 
 // Pre-allocated scratch math (zero per-frame allocations)
@@ -410,7 +410,8 @@ function SeaSprayMotes({lightingMode}: {lightingMode: LightingMode}) {
 }
 
 /**
- * Subtle Diagonal Sunbeams cutting across the ship rigging & salt-sprayed deck.
+ * Subtle Diagonal Sunbeams cutting across the ship rigging. They fade out above
+ * the deck; a beam that meets it leaves a hard line across the planks.
  */
 function OceanSunShafts({lightingMode}: {lightingMode: LightingMode}) {
   const shaftTex = useMemo(() => {
@@ -453,8 +454,8 @@ function OceanSunShafts({lightingMode}: {lightingMode: LightingMode}) {
   return (
     <group>
       {[
-        {pos: [-1.4, 4.2, -2.5] as [number, number, number], rot: [0.05, 0.15, -0.48] as [number, number, number], size: [3.2, 11.5] as [number, number]},
-        {pos: [1.1, 4.4, -5.8] as [number, number, number], rot: [0.08, -0.1, -0.45] as [number, number, number], size: [3.6, 12.0] as [number, number]},
+        {pos: [-1.4, 4.2, -2.5] as [number, number, number], rot: [0.05, 0.15, -0.48] as [number, number, number], size: [3.2, 7.6] as [number, number]},
+        {pos: [1.1, 4.4, -5.8] as [number, number, number], rot: [0.08, -0.1, -0.45] as [number, number, number], size: [3.6, 7.8] as [number, number]},
       ].map((s, idx) => (
         <mesh key={idx} position={s.pos} rotation={s.rot} renderOrder={2}>
           <planeGeometry args={s.size} />
@@ -549,6 +550,8 @@ function addBulwark(to: Bin, side: 1 | -1, rng: () => number) {
     for (const g of [...cuts, NaN]) {
       const to2 = Number.isNaN(g) ? zBack : g + 0.42;
       beamZ(to.oak, 0.197, from - to2, 0.09, SIDE_X + 0.05, y, (from + to2) / 2);
+      // Solid backing, or bright sea flickers through the seams as the ship rolls
+      to.pitch.push(place(new THREE.BoxGeometry(0.03, 0.21, from - to2), [side * (SIDE_X + 0.09), y, (from + to2) / 2]));
       from = g - 0.42;
     }
   }
@@ -665,11 +668,18 @@ function addCabin(to: Bin, rng: () => number) {
   const wide = (bin: THREE.BufferGeometry[], h: number, len: number, d: number, x: number, y: number, z: number) =>
     bin.push(place(timberBeam(h, len, d, rng), [x, y, z], [0, 0, Math.PI / 2]));
   const z = CABIN_Z;
+  // Solid backing, or bright sea flickers through the seams as the ship rolls
+  to.pitch.push(place(new THREE.BoxGeometry(SIDE_X * 2, 2.42, 0.04), [0, 1.21, z - 0.07]));
   // Painted boards behind the openings
   for (let i = 0; i < 11; i++) {
     const y = 0.11 + i * 0.215;
     for (const [a, b] of [[-SIDE_X, -2.72], [-2.72, -0.95], [-0.95, 0.95], [0.95, 2.72], [2.72, SIDE_X]]) {
-      wide(to.paint, 0.21, b - a, 0.06, (a + b) / 2, y, z - 0.03);
+      // Lapped like clapboard: open seams this thin crawl with glints at a distance
+      const board = boxUV(new THREE.BoxGeometry(0.236, b - a, 0.03), 0.8);
+      const uv = board.getAttribute('uv');
+      const [u0, v0] = [rng() * 5, rng() * 5];
+      for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) + u0, uv.getY(k) + v0);
+      to.paint.push(place(place(tint(board, 0.75 + rng() * 0.35), [0, 0, 0], [0, 0, Math.PI / 2]), [(a + b) / 2, y, z - 0.018], [-0.075, 0, 0]));
     }
   }
   // Pilasters with gilded capitals

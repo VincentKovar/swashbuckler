@@ -50,7 +50,7 @@ const bin = (): Bin => ({stone: [], trim: [], plaster: [], timber: [], iron: [],
 // ---------------------------------------------------------------------------
 
 /** Hewn timber of length `len`, standing along Y so the grain follows it. */
-function timberBeam(w: number, len: number, d: number, rng: () => number) {
+export function timberBeam(w: number, len: number, d: number, rng: () => number) {
   const g: THREE.BufferGeometry = boxUV(new RoundedBoxGeometry(w, len, d, 1, Math.min(w, d) * 0.12), 0.8);
   const uv = g.getAttribute('uv');
   const [u0, v0] = [rng() * 5, rng() * 5];
@@ -261,7 +261,7 @@ function addStreetEdge(to: Bin) {
   }
 }
 
-const barrelShape: LoftOptions = {
+export const barrelShape: LoftOptions = {
   rings: [[0, 0.27, 0.27, 0.27], [0.22, 0.33, 0.33, 0.33], [0.46, 0.355, 0.355, 0.355], [0.7, 0.33, 0.33, 0.33], [0.92, 0.27, 0.27, 0.27]],
   nu: 126, nv: 8, uv: 0.9,
   disp: (a) => -0.009 * bump(fract((a / Math.PI) * 9) - 0.5, 0.07),
@@ -410,7 +410,7 @@ function buildCobbles() {
 }
 
 /** Candlelit diamond panes held by lead strips. */
-function buildGlassArt() {
+export function buildGlassArt() {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 320;
@@ -461,7 +461,7 @@ function buildPuddleMask() {
   return new THREE.CanvasTexture(canvas);
 }
 
-function buildMoonArt() {
+export function buildMoonArt() {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 512;
   const c = canvas.getContext('2d')!;
@@ -493,7 +493,7 @@ function buildMoonArt() {
 }
 
 /** Six-sided iron lantern hanging from the origin, and its glass. */
-function buildLantern() {
+export function buildLantern() {
   const hex = (rows: [number, number][], thick = 0) =>
     normalize(loft({rings: rows.map(([y, r]) => [y, r, r, r]), nu: 6, nv: rows.length * 3, thick}).toNonIndexed());
   const iron = [
@@ -516,7 +516,7 @@ function buildLantern() {
 }
 
 /** Scrolled bracket reaching from the wall (x = 0) toward +X. */
-function buildBracket() {
+export function buildBracket() {
   return merge(
     place(block(0.03, 0.5, 0.09, 0.008), [0.015, 0, 0]),
     sweep([[0, 0.16, 0], [0.4, 0.2, 0], [0.75, 0.15, 0], [0.82, 0.08, 0], [0.76, 0.03, 0]], (t) => 0.017 - 0.006 * t, {seg: 40, sides: 8}),
@@ -525,7 +525,7 @@ function buildBracket() {
 }
 
 /** Gently swaying street lantern. `side` is the wall it hangs from. */
-function HangingAlleyLantern({position, side, intensity, color, g, iron}: {
+export function HangingAlleyLantern({position, side, intensity, color, g, iron}: {
   position: Vec3;
   side: -1 | 1;
   intensity: number;

@@ -29,11 +29,11 @@ import {
   type Vec3,
 } from './sculpt';
 
-const ball = (r: number, at: Vec3, scale: Vec3 = [1, 1, 1]) =>
+export const ball = (r: number, at: Vec3, scale: Vec3 = [1, 1, 1]) =>
   place(new THREE.SphereGeometry(r, 20, 16), at, [0, 0, 0], scale);
 
 /** Trim that follows a loft's surface from ring position v0 to v1 at angle a(v). */
-function seam(o: LoftOptions, a: (v: number) => number, v0: number, v1: number, r: number) {
+export function seam(o: LoftOptions, a: (v: number) => number, v0: number, v1: number, r: number) {
   const pts: THREE.Vector3[] = [];
   for (let i = 0; i <= 24; i++) {
     const v = v0 + ((v1 - v0) * i) / 24;
@@ -46,7 +46,7 @@ function seam(o: LoftOptions, a: (v: number) => number, v0: number, v1: number, 
 // Legs and coat
 // ---------------------------------------------------------------------------
 
-function buildLeg() {
+export function buildLeg() {
   // Soft leather gathers at the ankle and behind the knee.
   const creases = (a: number, v: number) =>
     0.0036 * Math.sin(v * 46 + Math.sin(a * 2) * 1.8) * (bump(v - 0.13, 0.12) + 0.45 * bump(v - 0.85, 0.12));
@@ -309,11 +309,11 @@ function buildArm() {
 // Head
 // ---------------------------------------------------------------------------
 
-const ellipsoid = (x: number, y: number, z: number, c: Vec3, r: Vec3) => {
+export const ellipsoid = (x: number, y: number, z: number, c: Vec3, r: Vec3) => {
   const k = Math.hypot((x - c[0]) / r[0], (y - c[1]) / r[1], (z - c[2]) / r[2]);
   return (k - 1) * Math.min(r[0], r[1], r[2]);
 };
-const smax = (a: number, b: number, k: number) => -smin(-a, -b, k);
+export const smax = (a: number, b: number, k: number) => -smin(-a, -b, k);
 const EYE: Vec3 = [0.031, 0.012, 0.0715];
 
 /** Distance to the bare head. The face looks along +Z. */
@@ -514,7 +514,7 @@ function laceTexture() {
 }
 
 /** Fine lengthwise streaks for hair. */
-function hairTexture() {
+export function hairTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;

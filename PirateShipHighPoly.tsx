@@ -1,26 +1,18 @@
-// tslint:disable
-/* eslint-disable */
+/**
+ * Bout 3: the rocking deck of a tall ship under sail.
+ *
+ * Static timber, guns and rigging are merged into one mesh per material, so
+ * the added detail costs few draw calls. Sea, sails, spray and flags move.
+ */
 import {useFrame} from '@react-three/fiber';
 import React, {useEffect, useLayoutEffect, useMemo, useRef} from 'react';
 import * as THREE from 'three';
-import {
-  getGildedMetalMaps,
-  getHammeredSteelMaps,
-  getOceanSurfaceMaps,
-  getSailCanvasMaps,
-  getShipDeckPlankMaps,
-} from './PbrMaterials';
+import {forged, scanned} from './artMaterials';
+import {block, tint} from './CastleCourtyardHighPoly';
+import {barrelShape, buildBracket, buildGlassArt, buildLantern, buildMoonArt, HangingAlleyLantern, timberBeam} from './MoonlitAlleyHighPoly';
+import {getOceanSurfaceMaps, getSailCanvasMaps} from './PbrMaterials';
+import {loft, type LoftOptions, merge, normalize, place, seededRandom, sweep, type Vec3} from './sculpt';
 import type {LightingMode} from './types';
-
-function mulberry32(seed: number) {
-  let a = seed | 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 // Pre-allocated scratch math (zero per-frame allocations)
 const _sprayPos = new THREE.Vector3();
@@ -48,38 +40,31 @@ export function getShipDeckMotion(t: number): {
   };
 }
 
-/**
- * Dynamic 3D Rolling Ocean Waves with multi-directional swells, turquoise
- * troughs, glistening sunlit crests, and vertex-colored whitecap foam.
- */
+/** Rolling swell, finest near the ship, with foam on the steepest crests. */
 function RollingOceanWaves({lightingMode}: {lightingMode: LightingMode}) {
   const oceanMaps = useMemo(() => getOceanSurfaceMaps(), []);
-  const meshRef = useRef<THREE.Mesh>(null);
 
   const {geo, baseX, baseZ} = useMemo(() => {
-    const g = new THREE.PlaneGeometry(175, 175, 46, 46);
+    const g = new THREE.PlaneGeometry(2, 2, 84, 84);
     g.rotateX(-Math.PI / 2);
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
+    const uv = g.getAttribute('uv') as THREE.BufferAttribute;
     const count = pos.count;
     const bx = new Float32Array(count);
     const bz = new Float32Array(count);
-    const cols = new Float32Array(count * 3);
+    const spread = (u: number) => 88 * (0.3 * u + 0.7 * Math.sign(u) * Math.abs(u) ** 2.4);
     for (let i = 0; i < count; i++) {
-      bx[i] = pos.getX(i);
-      bz[i] = pos.getZ(i);
-      cols[i * 3 + 0] = 0.1;
-      cols[i * 3 + 1] = 0.45;
-      cols[i * 3 + 2] = 0.58;
+      bx[i] = spread(pos.getX(i));
+      bz[i] = spread(pos.getZ(i));
+      pos.setXYZ(i, bx[i], 0, bz[i]);
+      uv.setXY(i, bx[i] / 175, bz[i] / 175);
     }
-    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 130);
     return {geo: g, baseX: bx, baseZ: bz};
   }, []);
 
-  useEffect(() => {
-    return () => {
-      geo.dispose();
-    };
-  }, [geo]);
+  useEffect(() => () => geo.dispose(), [geo]);
 
   // Lighting-responsive ocean color palette (deep Atlantic night vs turquoise Caribbean noon/sunset)
   const palette = useMemo(() => {
@@ -114,68 +99,50 @@ function RollingOceanWaves({lightingMode}: {lightingMode: LightingMode}) {
 
   useFrame(({clock}) => {
     const t = clock.getElapsedTime();
-    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
-    const col = geo.getAttribute('color') as THREE.BufferAttribute;
-    const pArr = pos.array as Float32Array;
-    const cArr = col.array as Float32Array;
-    const count = pos.count;
-
-    // Scroll subtle micro-ripple UV map over the swells
+    const pArr = geo.getAttribute('position').array as Float32Array;
+    const nArr = geo.getAttribute('normal').array as Float32Array;
+    const cArr = geo.getAttribute('color').array as Float32Array;
     oceanMaps.map.offset.set(t * 0.03, t * 0.045);
     oceanMaps.bumpMap.offset.set(t * 0.03, t * 0.045);
+    const {trough: tr, crest: cr, foam: fm} = palette;
 
-    const tr = palette.trough;
-    const cr = palette.crest;
-    const fm = palette.foam;
-
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < baseX.length; i++) {
       const x = baseX[i];
       const z = baseZ[i];
-      // Layered ocean swells rolling past the warship beam
-      const w1 = Math.sin(x * 0.14 + t * 1.15) * 0.82;
-      const w2 = Math.cos(z * 0.11 - t * 0.95) * 0.58;
-      const w3 = Math.sin((x * 0.24 - z * 0.2) + t * 1.85) * 0.32;
-      const y = w1 + w2 + w3;
+      // Small chop fades with distance, where the grid is too coarse for it
+      const near = Math.max(0, 1 - (x * x + z * z) / 1500);
+      const [a1, a2, a3, a4] = [x * 0.14 + t * 1.15, z * 0.11 - t * 0.95, x * 0.24 - z * 0.2 + t * 1.85, x * 0.7 + z * 0.9 + t * 2.3];
+      const y = Math.sin(a1) * 0.82 + Math.cos(a2) * 0.58 + Math.sin(a3) * 0.32 + Math.sin(a4) * 0.13 * near;
       pArr[i * 3 + 1] = y;
+      // Slope of the same waves gives the normal directly
+      const dx = Math.cos(a1) * 0.115 + Math.cos(a3) * 0.077 + Math.cos(a4) * 0.091 * near;
+      const dz = Math.sin(a2) * -0.064 - Math.cos(a3) * 0.064 + Math.cos(a4) * 0.117 * near;
+      const inv = 1 / Math.hypot(dx, 1, dz);
+      nArr[i * 3] = -dx * inv;
+      nArr[i * 3 + 1] = inv;
+      nArr[i * 3 + 2] = -dz * inv;
 
-      // Color blend from deep trough -> sunlit turquoise swell -> whitecap foam crest
-      const normH = Math.max(0, Math.min(1, (y + 1.5) / 3.0));
-      let r = tr[0] + (cr[0] - tr[0]) * normH;
-      let g = tr[1] + (cr[1] - tr[1]) * normH;
-      let b = tr[2] + (cr[2] - tr[2]) * normH;
-
-      if (normH > 0.74) {
-        const foamK = Math.pow((normH - 0.74) / 0.26, 1.5);
-        r += (fm[0] - r) * foamK;
-        g += (fm[1] - g) * foamK;
-        b += (fm[2] - b) * foamK;
+      const h = Math.max(0, Math.min(1, (y + 1.5) / 3));
+      const foam = h > 0.72 ? ((h - 0.72) / 0.28) ** 1.5 * (0.65 + 0.35 * Math.sin(x * 2.1 + z * 1.7 + t)) : 0;
+      for (let k = 0; k < 3; k++) {
+        const c = tr[k] + (cr[k] - tr[k]) * h;
+        cArr[i * 3 + k] = c + (fm[k] - c) * foam;
       }
-      cArr[i * 3 + 0] = r;
-      cArr[i * 3 + 1] = g;
-      cArr[i * 3 + 2] = b;
     }
-
-    pos.needsUpdate = true;
-    col.needsUpdate = true;
-    geo.computeVertexNormals();
+    for (const name of ['position', 'normal', 'color']) geo.getAttribute(name).needsUpdate = true;
   });
 
   return (
-    <mesh
-      ref={meshRef}
-      geometry={geo}
-      position={[0, -2.55, -14]}
-      receiveShadow>
+    <mesh geometry={geo} position={[0, -2.55, -14]}>
       <meshPhysicalMaterial
         vertexColors
         map={oceanMaps.map}
         bumpMap={oceanMaps.bumpMap}
         bumpScale={0.18}
-        roughness={0.16}
-        metalness={0.14}
-        clearcoat={0.92}
-        clearcoatRoughness={0.12}
-        envMapIntensity={1.65}
+        roughness={0.2}
+        metalness={0.1}
+        clearcoat={0.9}
+        clearcoatRoughness={0.14}
       />
     </mesh>
   );
@@ -199,7 +166,7 @@ function BillowingCanvasSail({
   phaseOffset?: number;
 }) {
   const {geo, baseX, baseY} = useMemo(() => {
-    const g = new THREE.PlaneGeometry(width, height, 20, 12);
+    const g = new THREE.PlaneGeometry(width, height, 28, 14);
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
     const count = pos.count;
     const bx = new Float32Array(count);
@@ -234,6 +201,8 @@ function BillowingCanvasSail({
       const windFlutter =
         Math.sin(t * 2.6 + x * 0.65 - vNorm * 3.2) * 0.14 * vNorm;
       const gust = Math.sin(t * 0.9) * 0.18 * vNorm * hArch;
+      // The foot arches up between the corners, where the sheets hold it
+      arr[i * 3 + 1] = y + vNorm * vNorm * 0.42 * hArch;
       arr[i * 3 + 2] = belly + windFlutter + gust;
     }
     pos.needsUpdate = true;
@@ -253,25 +222,26 @@ function BillowingCanvasSail({
 
 /**
  * Alternating One-Side-at-a-Time Ocean Wave Splash surging upward over either
- * the port OR starboard gunwale rail, arching inward with gravity and foam spray.
+ * the port OR starboard gunwale rail, arching inward with gravity. Every wave breaks behind the rival, where a
+ * near streak cannot pass for a blade.
  */
 function SeaSprayMotes({lightingMode}: {lightingMode: LightingMode}) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const plumeGroupRef = useRef<THREE.Group>(null);
 
   const drops = useMemo(() => {
-    const rng = mulberry32(5109);
+    const rng = seededRandom(5109);
     return Array.from({length: SPRAY_COUNT}, () => ({
       delay: rng() * 0.34,
       dur: 0.72 + rng() * 0.52,
-      zOff: (rng() - 0.5) * 4.4,
+      zOff: (rng() - 0.5) * 2.6,
       xOff: rng() * 0.45,
       yStart: 0.95 + rng() * 0.48,
-      vxMag: 1.1 + rng() * 2.55,
+      vxMag: 0.8 + rng() * 1.7,
       vyStart: 3.1 + rng() * 2.9,
-      vz: (rng() - 0.5) * 1.1,
-      radius: 0.02 + rng() * 0.032,
-      stretch: 1.8 + rng() * 2.6,
+      vz: -rng() * 0.6,
+      radius: 0.012 + rng() * 0.022,
+      stretch: 0.8 + rng() * 1.4,
     }));
   }, []);
 
@@ -313,7 +283,7 @@ function SeaSprayMotes({lightingMode}: {lightingMode: LightingMode}) {
     const cycleIdx = Math.floor(t / cyclePeriod);
     const localT = t - cycleIdx * cyclePeriod;
     const activeSide = cycleIdx % 2 === 0 ? -1 : 1;
-    const zImpact = -4.2 + ((cycleIdx * 1.7) % 3.6);
+    const zImpact = -6.6 + ((cycleIdx * 1.1) % 2.2);
     const gravity = 8.4;
 
     const mesh = meshRef.current;
@@ -386,7 +356,7 @@ function SeaSprayMotes({lightingMode}: {lightingMode: LightingMode}) {
         m.position.set(
           activeSide * (4.8 - u * 1.45),
           1.25 + surge * 1.45 - u * 0.45,
-          zImpact + (i - 1) * 1.35,
+          zImpact + (i - 1) * 1.1,
         );
         m.rotation.set(0, activeSide > 0 ? -Math.PI / 2 : Math.PI / 2, 0);
         const sc = 1.2 + u * 1.65;
@@ -434,60 +404,6 @@ function SeaSprayMotes({lightingMode}: {lightingMode: LightingMode}) {
             />
           </mesh>
         ))}
-      </group>
-    </group>
-  );
-}
-
-/**
- * Swaying Brass Nautical Stern / Deck Lantern.
- */
-function SwayingBrassLantern({
-  position,
-  intensity,
-  color,
-  brassMat,
-}: {
-  position: [number, number, number];
-  intensity: number;
-  color: string;
-  brassMat: THREE.Material;
-}) {
-  const ref = useRef<THREE.Group>(null);
-  const phase = useMemo(() => position[0] * 1.3 + position[2], [position]);
-
-  useFrame(({clock}) => {
-    const t = clock.getElapsedTime();
-    if (ref.current) {
-      ref.current.rotation.z = Math.sin(t * 1.7 + phase) * 0.09;
-      ref.current.rotation.x = Math.cos(t * 1.2 + phase) * 0.05;
-    }
-  });
-
-  return (
-    <group position={position}>
-      <mesh material={brassMat}>
-        <cylinderGeometry args={[0.025, 0.03, 0.35, 10]} />
-      </mesh>
-      <group ref={ref} position={[0, -0.15, 0]}>
-        <mesh position={[0, -0.1, 0]} material={brassMat} castShadow>
-          <coneGeometry args={[0.2, 0.22, 6]} />
-        </mesh>
-        <mesh position={[0, -0.32, 0]}>
-          <cylinderGeometry args={[0.15, 0.11, 0.32, 6]} />
-          <meshBasicMaterial color={[2.5, 1.65, 0.55]} toneMapped={false} />
-        </mesh>
-        <mesh position={[0, -0.5, 0]} material={brassMat}>
-          <cylinderGeometry args={[0.11, 0.04, 0.09, 6]} />
-        </mesh>
-        <pointLight
-          color={color}
-          intensity={intensity}
-          distance={15}
-          decay={1.45}
-          position={[0, -0.32, 0]}
-          castShadow={false}
-        />
       </group>
     </group>
   );
@@ -557,14 +473,545 @@ function OceanSunShafts({lightingMode}: {lightingMode: LightingMode}) {
   );
 }
 
-/**
- * Gritty, Cinematic 18th-Century Tall-Ship Warship Deck (Bout 3 — Captain Vane):
- * - Animated rolling 3D ocean swells with turquoise troughs & whitecap foam crests
- * - Salt-bleached weathered oak deck planks with wet spray clearcoat sheen & central hatch grating
- * - Sculpted bronze naval deck cannons on stepped oak carriages + cannonball stacks & coiled hemp ropes
- * - Raised quarterdeck with twin balustrades, glowing stern cabin windows & multi-spoke captain's helm wheel
- * - Towering iron-banded mainmast, crow's nest, crossed rope ratline shrouds & real-time wind-billowing sails
- */
+// ---------------------------------------------------------------------------
+// Ship. Deck level is y = 0; the bow is behind the player, the stern ahead.
+// ---------------------------------------------------------------------------
+
+/** Inner face of the bulwarks. */
+const SIDE_X = 4.5;
+/** Front of the stern cabin. */
+const CABIN_Z = -7.95;
+const QUARTER_Y = 2.5;
+const MAST_Z = -6.3;
+const GUN_Z = [-2.55, -4.95];
+
+type Bin = Record<'deck' | 'oak' | 'dark' | 'paint' | 'gold' | 'iron' | 'bronze' | 'rope' | 'glass' | 'pitch', THREE.BufferGeometry[]>;
+
+const turned = (rows: [number, number][], nu = 20, nv = rows.length * 4) =>
+  loft({rings: rows.map(([y, r]) => [y, r, r, r]), nu, nv, uv: 1});
+
+/** Rope between two points, sagging by `sag`. */
+function rope(a: Vec3, b: Vec3, r: number, sag = 0) {
+  const mid: Vec3 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - sag, (a[2] + b[2]) / 2];
+  return sweep([a, mid, b], () => r, {seg: sag ? 16 : 2, sides: 6, uv: 8});
+}
+
+const mix3 = (a: Vec3, b: Vec3, t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+function addDeck(to: Bin, rng: () => number) {
+  // Separate planks over black pitch, so the caulked seams have real depth
+  const w = 0.196;
+  const rows = 46;
+  for (let i = 0; i < rows; i++) {
+    const x = (i - (rows - 1) / 2) * w;
+    let z = 4.6;
+    while (z > -8.2) {
+      const len = (z === 4.6 ? 0.8 : 2.2) + rng() * 1.8;
+      const plank = timberBeam(w - 0.009, len - 0.007, 0.07, rng);
+      to.deck.push(place(tint(plank, 0.92 + rng() * 0.22), [x, -0.035 - rng() * 0.0025, z - len / 2], [Math.PI / 2, 0, 0]));
+      for (const end of [z - 0.06, z - len + 0.06]) {
+        for (const s of [-1, 1]) to.pitch.push(place(new THREE.CircleGeometry(0.0085, 7), [x + s * 0.052, 0.0012, end], [-Math.PI / 2, 0, 0]));
+      }
+      z -= len;
+    }
+  }
+  to.pitch.push(place(new THREE.BoxGeometry(9.4, 0.5, 14), [0, -0.29, -2]));
+
+  // Cargo hatch: raised coaming and a lattice over the dark hold
+  const z0 = -4.15;
+  const half = 1.02;
+  for (const s of [-1, 1]) {
+    to.oak.push(
+      place(timberBeam(0.13, half * 2 + 0.26, 0.16, rng), [0, 0.07, z0 + s * (half + 0.065)], [0, 0, Math.PI / 2]),
+      place(timberBeam(0.13, half * 2, 0.16, rng), [s * (half + 0.065), 0.07, z0], [Math.PI / 2, 0, 0]),
+    );
+    for (const e of [-1, 1]) to.iron.push(place(block(0.2, 0.012, 0.2, 0.004), [s * (half + 0.045), 0.153, z0 + e * (half + 0.045)]));
+  }
+  to.pitch.push(place(new THREE.PlaneGeometry(half * 2, half * 2), [0, 0.012, z0], [-Math.PI / 2, 0, 0]));
+  for (let i = 0; i < 12; i++) {
+    const d = -half + ((i + 0.5) * half * 2) / 12;
+    to.oak.push(
+      place(timberBeam(0.062, half * 2, 0.05, rng), [d, 0.088, z0], [Math.PI / 2, 0, 0]),
+      place(timberBeam(0.062, half * 2, 0.05, rng), [0, 0.078, z0 + d], [Math.PI / 2, 0, Math.PI / 2]),
+    );
+  }
+}
+
+function addBulwark(to: Bin, side: 1 | -1, rng: () => number) {
+  const beamZ = (bin: THREE.BufferGeometry[], w: number, len: number, d: number, x: number, y: number, z: number) =>
+    bin.push(place(timberBeam(d, len, w, rng), [side * x, y, z], [Math.PI / 2, 0, 0]));
+  const [zFront, zBack] = [4.2, CABIN_Z];
+  // Planking, split around the gunports
+  for (let i = 0; i < 6; i++) {
+    const y = 0.11 + i * 0.205;
+    const cuts = i > 0 && i < 5 ? GUN_Z : [];
+    let from = zFront;
+    for (const g of [...cuts, NaN]) {
+      const to2 = Number.isNaN(g) ? zBack : g + 0.42;
+      beamZ(to.oak, 0.197, from - to2, 0.09, SIDE_X + 0.05, y, (from + to2) / 2);
+      from = g - 0.42;
+    }
+  }
+  beamZ(to.dark, 0.16, zFront - zBack, 0.16, SIDE_X - 0.02, 0.07, (zFront + zBack) / 2);
+  // Capping rail with a molded lip
+  beamZ(to.dark, 0.09, zFront - zBack + 0.2, 0.36, SIDE_X + 0.04, 1.355, (zFront + zBack) / 2);
+  beamZ(to.dark, 0.05, zFront - zBack + 0.2, 0.24, SIDE_X + 0.02, 1.29, (zFront + zBack) / 2);
+  beamZ(to.gold, 0.02, zFront - zBack + 0.2, 0.02, SIDE_X - 0.105, 1.262, (zFront + zBack) / 2);
+  // Outer hull seen through the ports
+  for (const z of [3.2, 1.9, 0.6, -0.6, -1.75, -3.35, -4.15, -5.75, -6.9]) {
+    to.oak.push(place(timberBeam(0.15, 1.24, 0.13, rng), [side * (SIDE_X - 0.06), 0.63, z], [0, 0, side * -0.02]));
+    for (const y of [0.35, 0.95]) to.iron.push(place(new THREE.SphereGeometry(0.017, 8, 6), [side * (SIDE_X - 0.128), y, z]));
+  }
+
+  for (const z of GUN_Z) {
+    // Port frame, and its lid triced up outside
+    for (const s of [-1, 1]) {
+      to.dark.push(
+        place(timberBeam(0.09, 0.94, 0.19, rng), [side * (SIDE_X + 0.03), 0.62, z + s * 0.42], [0, Math.PI / 2, 0]),
+        place(timberBeam(0.19, 0.92, 0.09, rng), [side * (SIDE_X + 0.03), 0.62 + s * 0.43, z], [Math.PI / 2, 0, 0]),
+      );
+    }
+    addCannon(to, side, z, rng);
+  }
+
+  // Pin rail with coiled lines
+  const zPin = MAST_Z + 0.55;
+  beamZ(to.dark, 0.07, 1.5, 0.17, SIDE_X - 0.15, 1.05, zPin);
+  for (let i = 0; i < 5; i++) {
+    const z = zPin - 0.58 + i * 0.29;
+    to.gold.push(place(turned([[-0.17, 0.011], [-0.02, 0.013], [0, 0.021], [0.03, 0.013], [0.1, 0.021], [0.15, 0.017], [0.165, 0]], 12), [side * (SIDE_X - 0.17), 1.09, z]));
+    if (i % 2) continue;
+    for (let k = 0; k < 4; k++) {
+      const r = 0.085 + k * 0.011;
+      const loop: Vec3[] = Array.from({length: 14}, (_, n) => {
+        const a = (n / 14) * Math.PI * 2;
+        return [side * (SIDE_X - 0.215 - 0.012 * (k % 2)), 0.86 + Math.cos(a) * r * 2.1, z + Math.sin(a) * r];
+      });
+      to.rope.push(sweep(loop, () => 0.0115, {closed: true, seg: 36, sides: 6, uv: 8}));
+    }
+  }
+
+  // Shrouds and ratlines up to the fighting top
+  const feet = [-0.75, -0.25, 0.25, 0.75].map((d): Vec3 => [side * (SIDE_X + 0.2), 1.46, MAST_Z + d]);
+  const top: Vec3 = [side * 0.42, 8.5, MAST_Z];
+  for (const foot of feet) {
+    to.rope.push(rope(mix3(foot, top, 0.05), top, 0.021));
+    // Deadeyes laced to the rail
+    for (const t of [0.012, 0.052]) {
+      const at = mix3(foot, top, t);
+      to.dark.push(place(turned([[-0.028, 0.045], [-0.02, 0.066], [0, 0.058], [0.02, 0.066], [0.028, 0.045]], 18), at, [0, 0, Math.PI / 2]));
+    }
+    for (const d of [-0.03, 0, 0.03]) to.rope.push(rope([foot[0], foot[1], foot[2] + d], mix3([foot[0], foot[1], foot[2] + d], top, 0.05), 0.0065));
+  }
+  for (let i = 0; i < 17; i++) {
+    const t = 0.1 + i * 0.05;
+    const pts = feet.map((f) => mix3(f, top, t));
+    to.rope.push(sweep(pts.map((p, k): Vec3 => [p[0], p[1] - (k % 2) * 0.012, p[2]]), () => 0.0105, {seg: 9, sides: 5, uv: 8}));
+  }
+}
+
+function addCannon(out: Bin, side: 1 | -1, z: number, rng: () => number) {
+  const to: Pick<Bin, 'bronze' | 'oak' | 'iron' | 'rope'> = {bronze: [], oak: [], iron: [], rope: []};
+  const barrel = merge(
+    loft({
+      rings: [[-0.8, 0], [-0.79, 0.03], [-0.75, 0.062], [-0.71, 0.05], [-0.675, 0.034], [-0.65, 0.07], [-0.62, 0.17], [-0.6, 0.196], [-0.565, 0.196], [-0.55, 0.178],
+        [-0.4, 0.176], [-0.2, 0.172], [-0.18, 0.186], [-0.15, 0.186], [-0.13, 0.16], [0.1, 0.152], [0.28, 0.142], [0.3, 0.155], [0.325, 0.155], [0.345, 0.133], [0.6, 0.118],
+        [0.7, 0.118], [0.76, 0.142], [0.8, 0.16], [0.825, 0.155], [0.835, 0.13], [0.83, 0.075], [0.72, 0.07]].map(([y, r]) => [y, r, r, r]),
+      nu: 44, nv: 150, uv: 1,
+    }),
+    // Trunnions, lifting handles and the vent
+    place(new THREE.CylinderGeometry(0.05, 0.05, 0.5, 20), [0, -0.02, -0.02], [Math.PI / 2, 0, 0]),
+    ...[-1, 1].map((s) => sweep([[-0.13, -0.08, s * 0.07], [-0.21, -0.05, s * 0.075], [-0.215, 0.05, s * 0.075], [-0.125, 0.08, s * 0.07]], (t) => 0.013 + 0.006 * Math.sin(t * Math.PI), {seg: 20, sides: 8})),
+    place(new THREE.TorusGeometry(0.02, 0.006, 8, 16), [-0.178, -0.5, 0], [0, Math.PI / 2, 0]),
+  );
+  // Built along +Y; laid flat with the muzzle outboard
+  to.bronze.push(place(barrel, [3.92, 0.62, 0], [0, 0, -Math.PI / 2 + 0.03]));
+  const cheek = new THREE.Shape();
+  cheek.moveTo(-0.62, 0.13);
+  for (const [x, y] of [[-0.62, 0.28], [-0.46, 0.28], [-0.46, 0.38], [-0.3, 0.38], [-0.3, 0.48], [-0.12, 0.48], [-0.12, 0.6], [0.38, 0.6], [0.42, 0.13], [0.1, 0.13], [0, 0.2], [-0.2, 0.2], [-0.3, 0.13]]) cheek.lineTo(x, y);
+  cheek.closePath();
+  const wood: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    wood.push(place(new THREE.ExtrudeGeometry(cheek, {depth: 0.09, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 1}), [3.86, 0, s * 0.225 - 0.045]));
+    for (const x of [-0.42, 0.24]) {
+      to.oak.push(place(turned([[-0.045, 0.02], [-0.045, 0.115], [-0.035, 0.125], [0.035, 0.125], [0.045, 0.115], [0.045, 0.02]], 28), [3.86 + x, 0.127, s * 0.335], [Math.PI / 2, 0, 0]));
+      to.iron.push(place(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 12), [3.86 + x, 0.127, s * 0.345], [Math.PI / 2, 0, 0]));
+    }
+    to.iron.push(
+      place(block(0.2, 0.014, 0.1, 0.004), [3.87, 0.655, s * 0.225]),
+      ...[-0.38, -0.2, 0.1, 0.32].map((x) => place(new THREE.SphereGeometry(0.018, 10, 8), [3.86 + x, 0.3 + (x > 0 ? 0.12 : 0), s * 0.28])),
+      place(new THREE.TorusGeometry(0.04, 0.011, 8, 20), [4.4, 0.55, s * 0.62], [0, Math.PI / 2, 0]),
+    );
+  }
+  to.oak.push(...wood.map((g) => {
+    normalize(g);
+    const uv = g.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) * 0.8, uv.getX(i) * 0.8);
+    return tint(g, 0.9);
+  }));
+  to.oak.push(
+    place(timberBeam(0.09, 0.58, 0.09, rng), [3.44, 0.127, 0], [Math.PI / 2, 0, 0]), place(timberBeam(0.09, 0.58, 0.09, rng), [4.1, 0.127, 0], [Math.PI / 2, 0, 0]),
+    place(timberBeam(0.3, 0.6, 0.06, rng), [3.62, 0.31, 0], [Math.PI / 2, 0, Math.PI / 2]), place(timberBeam(0.12, 0.4, 0.1, rng), [3.36, 0.4, 0], [0, 0, Math.PI / 2 + 0.1]),
+  );
+  to.rope.push(sweep([[4.4, 0.55, 0.62], [3.75, 0.36, 0.58], [3.2, 0.42, 0.3], [3.16, 0.6, 0], [3.2, 0.42, -0.3], [3.75, 0.36, -0.58], [4.4, 0.55, -0.62]], () => 0.022, {seg: 60, sides: 8, uv: 8}));
+  // Everything above was built for the +X side at z = 0
+  for (const key of ['bronze', 'oak', 'iron', 'rope'] as const) {
+    // Half a turn, rather than a mirror, keeps the faces outward
+    out[key].push(place(merge(...to[key]), [0, 0, z], [0, side > 0 ? 0 : Math.PI, 0]));
+  }
+}
+
+function addCabin(to: Bin, rng: () => number) {
+  const wide = (bin: THREE.BufferGeometry[], h: number, len: number, d: number, x: number, y: number, z: number) =>
+    bin.push(place(timberBeam(h, len, d, rng), [x, y, z], [0, 0, Math.PI / 2]));
+  const z = CABIN_Z;
+  // Painted boards behind the openings
+  for (let i = 0; i < 11; i++) {
+    const y = 0.11 + i * 0.215;
+    for (const [a, b] of [[-SIDE_X, -2.72], [-2.72, -0.95], [-0.95, 0.95], [0.95, 2.72], [2.72, SIDE_X]]) {
+      wide(to.paint, 0.21, b - a, 0.06, (a + b) / 2, y, z - 0.03);
+    }
+  }
+  // Pilasters with gilded capitals
+  for (const x of [-4.38, -2.72, -0.95, 0.95, 2.72, 4.38]) {
+    to.dark.push(place(timberBeam(0.2, 2.3, 0.12, rng), [x, 1.15, z + 0.05]), place(block(0.27, 0.16, 0.18, 0.02), [x, 0.08, z + 0.06]));
+    to.gold.push(place(block(0.26, 0.045, 0.17, 0.012), [x, 2.12, z + 0.06]), place(block(0.24, 0.03, 0.155, 0.01), [x, 1.98, z + 0.06]));
+    for (const s of [-1, 1]) {
+      to.gold.push(sweep([[x + s * 0.02, 2.0, z + 0.13], [x + s * 0.1, 2.03, z + 0.135], [x + s * 0.115, 2.09, z + 0.135], [x + s * 0.075, 2.105, z + 0.135], [x + s * 0.07, 2.07, z + 0.135]], (t) => 0.011 - 0.004 * t, {seg: 24, sides: 7}));
+    }
+  }
+  // Cornice under the quarterdeck
+  wide(to.dark, 0.12, SIDE_X * 2, 0.26, 0, 2.24, z + 0.07);
+  wide(to.gold, 0.035, SIDE_X * 2, 0.05, 0, 2.165, z + 0.12);
+  wide(to.dark, 0.1, SIDE_X * 2 + 0.2, 0.42, 0, 2.45, z + 0.1);
+  wide(to.gold, 0.03, SIDE_X * 2 + 0.2, 0.04, 0, 2.385, z + 0.29);
+  for (let i = 0; i < 31; i++) to.gold.push(place(block(0.09, 0.055, 0.05, 0.012), [-4.35 + i * 0.29, 2.335, z + 0.2]));
+
+  // Stern windows with leaded lights
+  for (const x of [-1.835, 1.835]) {
+    const [w, h, y] = [1.14, 0.94, 0.94];
+    to.glass.push(place(new THREE.PlaneGeometry(w, h), [x, y + h / 2, z + 0.025]));
+    for (const s of [-1, 1]) to.dark.push(place(timberBeam(0.1, h + 0.16, 0.12, rng), [x + s * (w / 2 + 0.03), y + h / 2, z + 0.06]));
+    wide(to.dark, 0.12, w + 0.4, 0.22, x, y - 0.05, z + 0.09);
+    wide(to.dark, 0.1, w + 0.28, 0.14, x, y + h + 0.03, z + 0.07);
+    for (let i = 1; i < 4; i++) to.dark.push(place(timberBeam(0.032, h, 0.05, rng), [x - w / 2 + (w * i) / 4, y + h / 2, z + 0.05]));
+    for (const t of [0.36, 0.7]) wide(to.dark, 0.032, w, 0.05, x, y + h * t, z + 0.05);
+    wide(to.gold, 0.022, w + 0.2, 0.03, x, y - 0.12, z + 0.17);
+    // Painted panel under each window
+    for (const s of [-1, 1]) to.gold.push(sweep([[x + s * 0.05, 0.5, z + 0.03], [x + s * 0.2, 0.62, z + 0.035], [x + s * 0.42, 0.56, z + 0.035], [x + s * 0.44, 0.4, z + 0.035], [x + s * 0.32, 0.37, z + 0.035], [x + s * 0.31, 0.46, z + 0.035], [x + s * 0.37, 0.47, z + 0.035]], (t) => 0.018 * (1 - 0.6 * t), {seg: 40, sides: 8}));
+    to.gold.push(place(turned([[0, 0.055], [0.02, 0.05], [0.035, 0.02], [0.04, 0]], 20), [x, 0.5, z + 0.02], [Math.PI / 2, 0, 0]));
+  }
+  // Double doors to the great cabin
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 3; i++) to.oak.push(place(timberBeam(0.185, 1.86, 0.06, rng), [s * (0.1 + i * 0.19), 0.96, z + 0.03]));
+    to.dark.push(place(timberBeam(0.13, 2.02, 0.15, rng), [s * 0.66, 1.01, z + 0.06]));
+    for (const y of [0.4, 1.5]) to.iron.push(place(block(0.5, 0.05, 0.015, 0.006), [s * 0.34, y, z + 0.068]));
+    to.gold.push(place(new THREE.TorusGeometry(0.045, 0.01, 8, 24), [s * 0.09, 0.98, z + 0.085]));
+  }
+  wide(to.dark, 0.14, 1.5, 0.17, 0, 1.98, z + 0.07);
+
+  // Stairs up both sides
+  for (const s of [-1, 1]) {
+    const x = s * 3.6;
+    const steps = 9;
+    for (let i = 0; i < steps; i++) {
+      to.oak.push(place(timberBeam(0.05, 1.0, 0.25, rng), [x, ((i + 1) * QUARTER_Y) / (steps + 0.4), z + 1.9 - i * 0.205], [0, 0, Math.PI / 2]));
+    }
+    const run = Math.hypot(QUARTER_Y, 1.95);
+    const lean = -Math.atan2(1.95, QUARTER_Y);
+    for (const e of [-1, 1]) {
+      to.dark.push(place(timberBeam(0.06, run + 0.1, 0.26, rng), [x + e * 0.53, QUARTER_Y / 2, z + 1.05], [lean, 0, 0]));
+      to.dark.push(place(timberBeam(0.06, run, 0.08, rng), [x + e * 0.53, QUARTER_Y / 2 + 0.92, z + 1.05], [lean, 0, 0]));
+      for (const t of [0.04, 0.35, 0.66, 0.96]) to.oak.push(place(baluster(0.82), [x + e * 0.53, t * QUARTER_Y + 0.06, z + 2.0 - t * 1.95]));
+    }
+  }
+
+  // Quarterdeck floor, balustrade and stern rail
+  to.deck.push(place(timberBeam(9.2, 6, 0.08, rng), [0, QUARTER_Y - 0.02, z - 2.9], [Math.PI / 2, 0, 0]));
+  const zr = z + 0.16;
+  wide(to.dark, 0.075, 5.9, 0.17, 0, QUARTER_Y + 0.86, zr);
+  wide(to.dark, 0.06, 5.9, 0.12, 0, QUARTER_Y + 0.05, zr);
+  for (let i = 0; i < 25; i++) to.oak.push(place(baluster(0.78), [-2.76 + i * 0.23, QUARTER_Y + 0.06, zr]));
+  for (const s of [-1, 1]) {
+    to.dark.push(place(block(0.17, 1.02, 0.17, 0.015), [s * 2.97, QUARTER_Y + 0.5, zr]));
+    to.gold.push(place(turned([[0, 0.05], [0.03, 0.08], [0.1, 0.085], [0.16, 0.05], [0.19, 0.012], [0.2, 0]], 24), [s * 2.97, QUARTER_Y + 1.01, zr]));
+    // Side rails running aft
+    to.oak.push(place(timberBeam(0.12, 5.7, 0.95, rng), [s * (SIDE_X + 0.05), QUARTER_Y + 0.46, z - 2.7], [Math.PI / 2, 0, 0]));
+    to.dark.push(place(timberBeam(0.26, 5.9, 0.09, rng), [s * (SIDE_X + 0.05), QUARTER_Y + 0.98, z - 2.7], [Math.PI / 2, 0, 0]));
+  }
+  // Curved, carved stern board
+  const crest = new THREE.Shape();
+  crest.moveTo(-4.6, 0);
+  crest.lineTo(-4.6, 1.05);
+  crest.bezierCurveTo(-3.4, 1.05, -3.0, 1.75, -1.7, 1.75);
+  crest.bezierCurveTo(-0.9, 1.75, -0.7, 2.1, 0, 2.1);
+  crest.bezierCurveTo(0.7, 2.1, 0.9, 1.75, 1.7, 1.75);
+  crest.bezierCurveTo(3.0, 1.75, 3.4, 1.05, 4.6, 1.05);
+  crest.lineTo(4.6, 0);
+  to.paint.push(place(new THREE.ExtrudeGeometry(crest, {depth: 0.14, bevelEnabled: false, curveSegments: 24}), [0, QUARTER_Y, z - 5.7]));
+  const line = crest.getPoints(24).slice(1, -1);
+  to.gold.push(sweep(line.map((p): Vec3 => [p.x, QUARTER_Y + p.y, z - 5.55]), () => 0.055, {seg: 160, sides: 8}));
+  to.dark.push(place(new THREE.CylinderGeometry(0.035, 0.06, 4.6, 14), [0, QUARTER_Y + 3.4, z - 5.8]));
+}
+
+/** Turned spindle standing on y = 0. */
+function baluster(h: number) {
+  return turned(([[0, 0.036], [0.06, 0.036], [0.09, 0.02], [0.16, 0.026], [0.34, 0.041], [0.52, 0.026], [0.66, 0.017], [0.74, 0.027], [0.8, 0.018], [0.92, 0.034], [1, 0.034]] as [number, number][]).map(([y, r]): [number, number] => [y * h, r]), 14, 30);
+}
+
+function addMast(to: Bin) {
+  const stave: LoftOptions = {
+    rings: [[0, 0.34, 0.34, 0.34], [3, 0.33, 0.33, 0.33], [8.6, 0.25, 0.25, 0.25], [13, 0.17, 0.17, 0.17]],
+    nu: 60, nv: 30, uv: 0.8,
+    disp: (a) => -0.006 * Math.abs(Math.cos(a * 6)) ** 30, shade: (a) => 0.95 - 0.3 * Math.abs(Math.cos(a * 6)) ** 24,
+  };
+  to.oak.push(place(loft(stave), [0, 0, MAST_Z]));
+  to.dark.push(place(turned([[0, 0.55], [0.1, 0.55], [0.14, 0.5], [0.2, 0.42], [0.24, 0.36]], 40), [0, 0, MAST_Z]));
+  for (const y of [0.75, 1.7, 2.65, 3.6, 4.55, 5.5]) {
+    to.iron.push(place(turned([[-0.045, 0.335], [-0.04, 0.352], [0.04, 0.352], [0.045, 0.335]], 48), [0, y, MAST_Z]));
+  }
+  // Rope wound around the mast above head height
+  const wound: Vec3[] = Array.from({length: 90}, (_, i) => {
+    const a = (i / 89) * Math.PI * 2 * 7;
+    return [Math.sin(a) * 0.35, 2.05 + (i / 89) * 0.34, MAST_Z + Math.cos(a) * 0.35];
+  });
+  to.rope.push(sweep(wound, () => 0.023, {seg: 260, sides: 7, uv: 8}));
+  // Fighting top
+  to.dark.push(
+    place(turned([[-0.4, 0.3], [-0.12, 0.9], [-0.1, 1.24], [0.04, 1.26], [0.05, 0.3]], 40), [0, 8.6, MAST_Z]),
+    place(new THREE.TorusGeometry(1.2, 0.045, 8, 48), [0, 9.25, MAST_Z], [Math.PI / 2, 0, 0]),
+  );
+  for (let i = 0; i < 14; i++) to.oak.push(place(baluster(0.6), [Math.sin((i / 14) * Math.PI * 2) * 1.2, 8.65, MAST_Z + Math.cos((i / 14) * Math.PI * 2) * 1.2]));
+  // Yards, slung forward of the mast
+  for (const [y, len, r] of [[6.65, 6.1, 0.15], [10.6, 4.6, 0.11]]) {
+    to.dark.push(place(turned([[-len, r * 0.45], [-len * 0.5, r * 0.85], [0, r], [len * 0.5, r * 0.85], [len, r * 0.45]], 20), [0, y, MAST_Z + 0.42], [0, 0, Math.PI / 2]));
+    for (let i = 0; i < 22; i++) {
+      to.rope.push(place(new THREE.TorusGeometry(r * 0.98, 0.014, 6, 18), [-len * 0.84 + (i * len * 1.68) / 21, y - 0.012, MAST_Z + 0.42], [0, Math.PI / 2, 0]));
+    }
+    for (const s of [-1, 1]) to.rope.push(rope([s * len * 0.95, y, MAST_Z + 0.42], [0, y + 2.2, MAST_Z], 0.014));
+  }
+  // Sheets from the sail corners to the rail, and stays running overhead
+  for (const s of [-1, 1]) {
+    to.rope.push(
+      rope([s * 5.0, 3.75, MAST_Z + 0.9], [s * (SIDE_X + 0.05), 1.42, MAST_Z + 1.7], 0.016),
+      rope([s * 0.1, 8.5, MAST_Z + 0.2], [s * 2.6, 6.4, 6], 0.022, 0.25),
+    );
+  }
+}
+
+function addDeckGear(to: Bin, rng: () => number) {
+  const barrel = (x: number, z: number, turn: number) => {
+    to.oak.push(place(loft(barrelShape), [x, 0, z], [0, turn, 0]), place(new THREE.CylinderGeometry(0.26, 0.26, 0.03, 32), [x, 0.88, z]));
+    for (const [y, w] of [[0.08, 0.3], [0.28, 0.345], [0.64, 0.345], [0.84, 0.3]]) {
+      to.iron.push(place(loft({rings: [[-0.024, w, w, w], [0.024, w, w, w]], nu: 60, nv: 2, thick: 0.005}), [x, y, z]));
+    }
+  };
+  barrel(-2.45, -7.35, 0.4);
+  barrel(2.42, -7.3, 1.3);
+  barrel(2.62, -6.62, 2.1);
+  for (const s of [-1, 1]) {
+    // Shot rack between the guns
+    const z = -3.75;
+    to.dark.push(place(timberBeam(0.3, 0.74, 0.07, rng), [s * 4.1, 0.035, z], [Math.PI / 2, 0, 0]));
+    const shot = (x: number, y: number, dz: number) => to.iron.push(place(new THREE.SphereGeometry(0.082, 22, 16), [s * 4.1 + x, y, z + dz]));
+    for (let i = 0; i < 4; i++) for (const x of [-0.083, 0.083]) shot(x, 0.145, -0.25 + i * 0.167);
+    for (let i = 0; i < 3; i++) shot(0, 0.262, -0.167 + i * 0.167);
+    // Flat-coiled line
+    const [cx, cz] = [s * 2.55, -5.75];
+    const coil: Vec3[] = [];
+    for (let i = 0; i <= 130; i++) {
+      const a = (i / 130) * Math.PI * 2 * 7;
+      const r = 0.07 + (i / 130) * 0.29;
+      coil.push([cx + Math.cos(a) * r, 0.021, cz + Math.sin(a) * r]);
+    }
+    coil.push([cx + 0.5, 0.021, cz + 0.3], [cx + s * 0.9, 0.021, cz + 0.34]);
+    to.rope.push(sweep(coil, () => 0.0205, {seg: 340, sides: 7, uv: 8}));
+    for (let k = 0; k < 4; k++) {
+      const ring: Vec3[] = Array.from({length: 16}, (_, n) => [cx + Math.cos((n / 16) * Math.PI * 2) * (0.3 - k * 0.012), 0.055 + k * 0.034, cz + Math.sin((n / 16) * Math.PI * 2) * (0.3 - k * 0.012)]);
+      to.rope.push(sweep(ring, () => 0.0205, {closed: true, seg: 40, sides: 7, uv: 8}));
+    }
+  }
+  // Water bucket by the port stairs
+  to.oak.push(place(turned([[0.02, 0], [0.02, 0.11], [0.0, 0.12], [0.26, 0.15], [0.26, 0.138], [0.05, 0.11]], 26), [-2.35, 0, -6.62]));
+  to.iron.push(place(turned([[0.05, 0.127], [0.08, 0.131]], 26), [-2.35, 0, -6.62]), place(turned([[0.19, 0.145], [0.22, 0.149]], 26), [-2.35, 0, -6.62]));
+  to.rope.push(sweep([[-2.5, 0.25, -6.62], [-2.46, 0.4, -6.6], [-2.24, 0.4, -6.6], [-2.2, 0.25, -6.62]], () => 0.01, {seg: 24, sides: 6}));
+}
+
+function buildWheel() {
+  const wood: THREE.BufferGeometry[] = [];
+  const gold: THREE.BufferGeometry[] = [];
+  for (const [r, t] of [[0.56, 0.045], [0.3, 0.03]]) {
+    wood.push(place(loft({rings: [[-0.035, r + t, r + t, r + t], [0.035, r + t, r + t, r + t]], nu: 80, nv: 3, thick: t * 2, uv: 1}), [0, 0, 0], [Math.PI / 2, 0, 0]));
+  }
+  for (let i = 0; i < 8; i++) {
+    wood.push(place(turned([[0.08, 0.026], [0.2, 0.034], [0.32, 0.022], [0.46, 0.032], [0.6, 0.026], [0.66, 0.018], [0.74, 0.03], [0.82, 0.024], [0.86, 0]], 14), [0, 0, 0], [0, 0, (i * Math.PI) / 4]));
+  }
+  for (const z of [0.038, -0.038]) gold.push(place(new THREE.TorusGeometry(0.56, 0.011, 8, 80), [0, 0, z]));
+  gold.push(place(turned([[-0.08, 0.02], [-0.07, 0.1], [0.05, 0.1], [0.08, 0.05], [0.1, 0]], 32), [0, 0, 0], [Math.PI / 2, 0, 0]));
+  return {wood: merge(...wood), gold: merge(...gold)};
+}
+
+/** Skull over crossed cutlasses. */
+function buildFlagArt() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 340;
+  const c = canvas.getContext('2d')!;
+  c.fillStyle = '#121013';
+  c.fillRect(0, 0, 512, 340);
+  c.strokeStyle = c.fillStyle = '#d9d0bd';
+  for (const s of [-1, 1]) {
+    c.lineCap = 'round';
+    c.lineWidth = 17;
+    c.beginPath();
+    c.moveTo(256 - s * 105, 292);
+    c.quadraticCurveTo(256 + s * 60, 240, 256 + s * 122, 118);
+    c.stroke();
+    c.lineWidth = 12;
+    c.beginPath();
+    c.arc(256 - s * 98, 284, 25, 0, Math.PI * 2);
+    c.stroke();
+  }
+  c.beginPath();
+  c.ellipse(256, 122, 68, 64, 0, 0, Math.PI * 2);
+  c.fill();
+  c.fillRect(219, 160, 74, 48);
+  c.fillStyle = '#121013';
+  for (const s of [-1, 1]) {
+    c.beginPath();
+    c.ellipse(256 + s * 28, 128, 18, 20, s * 0.2, 0, Math.PI * 2);
+    c.fill();
+  }
+  c.beginPath();
+  c.moveTo(256, 146);
+  c.lineTo(246, 168);
+  c.lineTo(266, 168);
+  c.fill();
+  for (let i = 0; i < 4; i++) c.fillRect(230 + i * 16, 184, 4, 26);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/** Banked cumulus over the horizon, painted as light with soft shadow below. */
+function buildCloudArt() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 2048;
+  canvas.height = 512;
+  const c = canvas.getContext('2d')!;
+  const rng = seededRandom(88);
+  for (let b = 0; b < 15; b++) {
+    const cx = (b + rng() * 0.8) * 140;
+    const base = 410 - rng() * 190;
+    const size = 50 + rng() * 85;
+    for (let i = 0; i < 46; i++) {
+      const u = rng() * 2 - 1;
+      const x = cx + u * size * 2.4;
+      const lift = rng() * (1 - u * u);
+      const y = base - lift * size * 1.15;
+      const r = size * (0.22 + 0.4 * rng()) * (1 - 0.45 * Math.abs(u));
+      const tone = Math.round(168 + 87 * lift);
+      const g = c.createRadialGradient(x - r * 0.2, y - r * 0.25, 0, x, y, r);
+      g.addColorStop(0, `rgba(${tone},${tone},${tone},0.5)`);
+      g.addColorStop(0.55, `rgba(${tone},${tone},${tone},0.24)`);
+      g.addColorStop(1, `rgba(${tone},${tone},${tone},0)`);
+      c.fillStyle = g;
+      c.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Two headlands and a distant ship on the horizon. */
+function buildHorizon() {
+  const land = (points: [number, number][]) => {
+    const s = new THREE.Shape();
+    s.moveTo(points[0][0], -3);
+    for (const [x, y] of points) s.lineTo(x, y);
+    s.lineTo(points[points.length - 1][0], -3);
+    return place(new THREE.ShapeGeometry(s), [0, 0, -70]);
+  };
+  const ridge = (x0: number, x1: number, h: number, seed: number) => {
+    const rng = seededRandom(seed);
+    return land(Array.from({length: 41}, (_, i): [number, number] => {
+      const t = i / 40;
+      return [x0 + (x1 - x0) * t, -1.6 + h * Math.sin(Math.PI * t) ** 0.8 * (0.7 + 0.3 * Math.sin(t * 9 + seed)) + rng() * 0.22];
+    }));
+  };
+  const ship: THREE.BufferGeometry[] = [];
+  for (const [x, h, w] of [[-1.5, 2.7, 0.75], [0, 3.4, 0.95], [1.4, 2.4, 0.7]]) {
+    for (let k = 0; k < 3; k++) {
+      const s = new THREE.Shape();
+      const y = 0.25 + (h * k) / 3;
+      const wide = w * (1 - k * 0.2);
+      s.moveTo(x - wide, y);
+      s.quadraticCurveTo(x, y + 0.14, x + wide, y);
+      s.lineTo(x + wide * 0.82, y + h / 3 - 0.09);
+      s.lineTo(x - wide * 0.82, y + h / 3 - 0.09);
+      ship.push(new THREE.ShapeGeometry(s));
+    }
+  }
+  const hull = new THREE.Shape();
+  hull.moveTo(-2.7, 0.35);
+  hull.quadraticCurveTo(0, -0.1, 2.5, 0.15);
+  hull.lineTo(3.7, 0.65);
+  hull.lineTo(2.2, -0.9);
+  hull.lineTo(-2.3, -0.9);
+  ship.push(new THREE.ShapeGeometry(hull));
+  return merge(ridge(-62, -24, 7.5, 4), ridge(20, 70, 5.4, 9), place(merge(...ship), [17, -0.4, -66], [0, 0, 0.03], 0.9));
+}
+
+function buildAll() {
+  const to: Bin = {deck: [], oak: [], dark: [], paint: [], gold: [], iron: [], bronze: [], rope: [], glass: [], pitch: []};
+  const rng = seededRandom(1720);
+  addDeck(to, rng);
+  addBulwark(to, 1, rng);
+  addBulwark(to, -1, rng);
+  addCabin(to, rng);
+  addMast(to);
+  addDeckGear(to, rng);
+  return {
+    ...(Object.fromEntries(Object.entries(to).map(([k, v]) => [k, merge(...v)])) as Record<keyof Bin, THREE.BufferGeometry>),
+    wheel: buildWheel(),
+    lantern: buildLantern(),
+    bracket: buildBracket(),
+    glassArt: buildGlassArt(),
+    moon: buildMoonArt(),
+    clouds: buildCloudArt(),
+    flag: buildFlagArt(),
+    horizon: buildHorizon(),
+  };
+}
+
+let cached: ReturnType<typeof buildAll> | null = null;
+
+/** Cloth pinned along one edge at x = 0 and streaming toward +X. */
+function StreamingFlag({position, width, height, material}: {position: Vec3; width: number; height: number; material: THREE.Material}) {
+  const geo = useMemo(() => new THREE.PlaneGeometry(width, height, 18, 6).translate(width / 2, 0, 0), [width, height]);
+  useEffect(() => () => geo.dispose(), [geo]);
+  useFrame(({clock}) => {
+    const t = clock.getElapsedTime();
+    const p = geo.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const u = p.getX(i) / width;
+      p.setZ(i, u * width * 0.13 * Math.sin(u * 8 - t * 6 + p.getY(i) * 0.7) + u * 0.12);
+    }
+    p.needsUpdate = true;
+    geo.computeVertexNormals();
+  });
+  return <mesh geometry={geo} material={material} position={position} castShadow />;
+}
+
+function Part({geo, mat}: {geo: THREE.BufferGeometry; mat: THREE.Material}) {
+  return <mesh geometry={geo} material={mat} castShadow receiveShadow />;
+}
+
+/** How brightly the cabin windows read against each time of day. */
+const WINDOW_GLOW: Record<LightingMode, number> = {noon: 0.5, sunset: 0.95, midnight: 1.5, fog: 1.2};
+
 export function PirateShipHighPoly({
   torchIntensity,
   torchColor,
@@ -578,627 +1025,122 @@ export function PirateShipHighPoly({
 }) {
   const shipDeckRef = useRef<THREE.Group>(null);
   const wheelRef = useRef<THREE.Group>(null);
-  const pennantRef = useRef<THREE.Mesh>(null);
-
-  const deckMaps = useMemo(() => getShipDeckPlankMaps(), []);
-  const canvasMaps = useMemo(() => getSailCanvasMaps(), []);
-  const brassMaps = useMemo(() => getGildedMetalMaps(), []);
-  const ironMaps = useMemo(() => getHammeredSteelMaps(), []);
-
-  const deckPlankMat = useMemo(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#b89f82',
-        map: deckMaps.map,
-        bumpMap: deckMaps.bumpMap,
-        bumpScale: 0.045,
-        roughnessMap: deckMaps.roughnessMap,
-        roughness: 0.72,
-        metalness: 0.04,
-        clearcoat: 0.36,
-        clearcoatRoughness: 0.28,
-        envMapIntensity: 1.1,
+  const g = useMemo(() => (cached ??= buildAll()), []);
+  const m = useMemo(() => {
+    const canvas = getSailCanvasMaps();
+    return {
+      deck: scanned('timber', {color: '#c9ab84', relief: 0.8, roughness: 0.85}),
+      oak: scanned('timber', {color: '#8a6243', relief: 1.1, roughness: 0.85}),
+      dark: scanned('timber', {color: '#4c3325', relief: 0.9, roughness: 0.75}),
+      paint: scanned('timber', {color: '#3f6a62', relief: 0.8, roughness: 0.75}),
+      gold: forged('#c8963e', 0.34),
+      iron: forged('#3c3d42', 0.42),
+      bronze: forged('#8c6a3c', 0.32),
+      rope: new THREE.MeshStandardMaterial({color: '#7e6646', roughness: 0.95, vertexColors: true, bumpMap: canvas.bumpMap, bumpScale: 1}),
+      pitch: new THREE.MeshStandardMaterial({color: '#0d0a08', roughness: 0.9}),
+      sail: new THREE.MeshStandardMaterial({
+        color: '#e6d8bc', map: canvas.map, bumpMap: canvas.bumpMap, bumpScale: 0.4, roughness: 0.92, side: THREE.DoubleSide,
       }),
-    [deckMaps],
-  );
+      flag: new THREE.MeshStandardMaterial({map: g.flag, roughness: 0.9, side: THREE.DoubleSide}),
+      pennant: new THREE.MeshStandardMaterial({color: '#7f1d1d', roughness: 0.85, side: THREE.DoubleSide}),
+    };
+  }, [g]);
 
-  const hullOakMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#4b321f',
-        map: deckMaps.map,
-        bumpMap: deckMaps.bumpMap,
-        bumpScale: 0.04,
-        roughness: 0.86,
-      }),
-    [deckMaps],
-  );
-
-  const darkTrimOakMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#2e1d12',
-        roughness: 0.78,
-      }),
-    [],
-  );
-
-  const sailCanvasMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#efe3cb',
-        map: canvasMaps.map,
-        bumpMap: canvasMaps.bumpMap,
-        bumpScale: 0.032,
-        roughnessMap: canvasMaps.roughnessMap,
-        roughness: 0.9,
-        side: THREE.DoubleSide,
-      }),
-    [canvasMaps],
-  );
-
-  const bronzeCannonMat = useMemo(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#5f533e',
-        map: ironMaps.map,
-        bumpMap: ironMaps.bumpMap,
-        bumpScale: 0.018,
-        roughnessMap: ironMaps.roughnessMap,
-        metalness: 0.88,
-        roughness: 0.34,
-        clearcoat: 0.25,
-        envMapIntensity: 1.5,
-      }),
-    [ironMaps],
-  );
-
-  const agedBrassMat = useMemo(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#d4a13c',
-        map: brassMaps.map,
-        bumpMap: brassMaps.bumpMap,
-        bumpScale: 0.015,
-        metalness: 0.92,
-        roughness: 0.28,
-        clearcoat: 0.35,
-        envMapIntensity: 1.65,
-      }),
-    [brassMaps],
-  );
-
-  const forgedIronMat = useMemo(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#252b35',
-        map: ironMaps.map,
-        bumpMap: ironMaps.bumpMap,
-        bumpScale: 0.02,
-        metalness: 0.88,
-        roughness: 0.38,
-      }),
-    [ironMaps],
-  );
-
-  const hempRopeMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#9e845c',
-        roughness: 0.96,
-      }),
-    [],
-  );
-
-  // Sculpted High-Poly Nautical Geometries: Naval Cannon Barrel, Oak Cargo Cask, Coiled Rope
-  const shipGeos = useMemo(() => {
-    // 1. Authentic 18th-Century Tapered Naval Cannon Barrel with Reinforcing Rings & Cascabel Knob
-    const cannonPts = [
-      new THREE.Vector2(0.001, -0.78),
-      new THREE.Vector2(0.068, -0.75), // cascabel pommel ball
-      new THREE.Vector2(0.072, -0.68),
-      new THREE.Vector2(0.042, -0.63),
-      new THREE.Vector2(0.24, -0.6), // breech ring
-      new THREE.Vector2(0.215, -0.52),
-      new THREE.Vector2(0.205, -0.18),
-      new THREE.Vector2(0.222, -0.14), // first reinforce ring
-      new THREE.Vector2(0.188, -0.1),
-      new THREE.Vector2(0.168, 0.26),
-      new THREE.Vector2(0.182, 0.3), // chase astragal ring
-      new THREE.Vector2(0.15, 0.34),
-      new THREE.Vector2(0.142, 0.62),
-      new THREE.Vector2(0.195, 0.72), // flared muzzle tulip swell
-      new THREE.Vector2(0.175, 0.78),
-      new THREE.Vector2(0.115, 0.78), // bore rim
-      new THREE.Vector2(0.11, 0.66),
-    ];
-    const cannonBarrelGeo = new THREE.LatheGeometry(cannonPts, 28);
-    cannonBarrelGeo.computeVertexNormals();
-
-    // 2. Curved Oak Cargo Barrel
-    const barrelPts = [
-      new THREE.Vector2(0.01, 0),
-      new THREE.Vector2(0.32, 0.01),
-      new THREE.Vector2(0.4, 0.34),
-      new THREE.Vector2(0.42, 0.54),
-      new THREE.Vector2(0.4, 0.74),
-      new THREE.Vector2(0.32, 1.04),
-      new THREE.Vector2(0.01, 1.06),
-    ];
-    const barrelGeo = new THREE.LatheGeometry(barrelPts, 24);
-    barrelGeo.computeVertexNormals();
-
-    // 3. Spiraled Coiled Deck Hemp Rope
-    const coilPts: THREE.Vector3[] = [];
-    for (let i = 0; i <= 70; i++) {
-      const u = i / 70;
-      const ang = u * Math.PI * 2 * 4.5;
-      const rad = 0.08 + u * 0.26;
-      coilPts.push(new THREE.Vector3(Math.cos(ang) * rad, 0.025, Math.sin(ang) * rad));
-    }
-    const coiledRopeGeo = new THREE.TubeGeometry(
-      new THREE.CatmullRomCurve3(coilPts),
-      72,
-      0.024,
-      8,
-      false,
-    );
-
-    return {cannonBarrelGeo, barrelGeo, coiledRopeGeo};
-  }, []);
-
-  // Synchronized Ship Roll & Pitch + Gently Turning Helm Wheel + Fluttering Pennant
+  // The deck follows getShipDeckMotion exactly; Game.tsx plants the rival on it.
   useFrame(({clock}) => {
     const t = clock.getElapsedTime();
     const {roll, pitch, heave} = getShipDeckMotion(t);
     shipRollRef.current = roll;
-
     if (shipDeckRef.current) {
       shipDeckRef.current.rotation.z = roll;
       shipDeckRef.current.rotation.x = pitch;
       shipDeckRef.current.position.y = heave;
     }
-    if (wheelRef.current) {
-      wheelRef.current.rotation.z = Math.sin(t * 0.85) * 0.24;
-    }
-    if (pennantRef.current) {
-      pennantRef.current.rotation.y = Math.sin(t * 3.8) * 0.22;
-    }
+    if (wheelRef.current) wheelRef.current.rotation.z = Math.sin(t * 0.42) * 0.35;
   });
+
+  const glow = WINDOW_GLOW[lightingMode];
+  const night = lightingMode === 'midnight' || lightingMode === 'fog';
+  const landColor = {noon: '#7fa0b8', sunset: '#a98a78', midnight: '#0b1222', fog: '#6c777f'}[lightingMode];
+  const cloudColor = {noon: '#ffffff', sunset: '#ffc99a', midnight: '#33436a', fog: '#8e989f'}[lightingMode];
 
   return (
     <group>
-      {/* Animated Rolling 3D Ocean Waves with Whitecap Foam Crests */}
+      {/* Sky and horizon stay level while the ship rolls */}
+      <mesh position={[0, 15, -78]} renderOrder={-2}>
+        <planeGeometry args={[170, 42]} />
+        <meshBasicMaterial map={g.clouds} color={cloudColor} transparent opacity={lightingMode === 'fog' ? 0.35 : 0.85} depthWrite={false} fog={false} />
+      </mesh>
+      {night && (
+        <mesh position={[-10.5, 17, -76]} renderOrder={-1}>
+          <planeGeometry args={[19, 19]} />
+          <meshBasicMaterial
+            map={g.moon}
+            color={lightingMode === 'fog' ? [0.6, 0.65, 0.7] : [1.5, 1.6, 1.85]}
+            transparent
+            opacity={lightingMode === 'fog' ? 0.5 : 1}
+            depthWrite={false}
+            fog={false}
+          />
+        </mesh>
+      )}
+      <mesh geometry={g.horizon}>
+        <meshBasicMaterial color={landColor} fog={false} side={THREE.DoubleSide} />
+      </mesh>
       <RollingOceanWaves lightingMode={lightingMode} />
 
-      {/* Rocking 18th-Century Tall-Ship Warship Hull, Rigging & Sails */}
       <group ref={shipDeckRef}>
-        {/* Salt-Bleached Weathered Oak Main Deck */}
-        <mesh position={[0, -0.5, -2]} material={deckPlankMat} receiveShadow>
-          <boxGeometry args={[9.6, 1.0, 22]} />
+        <Part geo={g.deck} mat={m.deck} />
+        <mesh geometry={g.pitch} material={m.pitch} receiveShadow />
+        <Part geo={g.oak} mat={m.oak} />
+        <Part geo={g.dark} mat={m.dark} />
+        <Part geo={g.paint} mat={m.paint} />
+        <Part geo={g.gold} mat={m.gold} />
+        <Part geo={g.iron} mat={m.iron} />
+        <Part geo={g.bronze} mat={m.bronze} />
+        <Part geo={g.rope} mat={m.rope} />
+        <mesh geometry={g.glass}>
+          <meshBasicMaterial map={g.glassArt} vertexColors color={[glow, glow * 0.86, glow * 0.62]} />
         </mesh>
 
-        {/* Central Wooden Cargo Hatch Coaming & Crossed Lattice Grating */}
-        <group position={[0, 0.02, -3.4]}>
-          <mesh material={darkTrimOakMat} receiveShadow>
-            <boxGeometry args={[2.35, 0.08, 2.35]} />
+        {/* Helm */}
+        <group position={[0, QUARTER_Y, CABIN_Z - 1.1]}>
+          <mesh position={[0, 0.48, -0.2]} material={m.dark} castShadow>
+            <boxGeometry args={[0.3, 0.96, 0.24]} />
           </mesh>
-          <mesh position={[0, 0.042, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <planeGeometry args={[2.0, 2.0]} />
-            <meshStandardMaterial color="#120c08" roughness={0.95} />
-          </mesh>
-          {[-0.78, -0.39, 0, 0.39, 0.78].map((offset) => (
-            <React.Fragment key={offset}>
-              <mesh position={[offset, 0.055, 0]} material={hullOakMat} receiveShadow>
-                <boxGeometry args={[0.1, 0.04, 2.02]} />
-              </mesh>
-              <mesh position={[0, 0.055, offset]} material={hullOakMat} receiveShadow>
-                <boxGeometry args={[2.02, 0.04, 0.1]} />
-              </mesh>
-            </React.Fragment>
-          ))}
+          <group ref={wheelRef} position={[0, 1.02, 0]}>
+            <Part geo={g.wheel.wood} mat={m.oak} />
+            <Part geo={g.wheel.gold} mat={m.gold} />
+          </group>
         </group>
 
-        {/* ============================================================== */}
-        {/* PORT & STARBOARD CURVED BULWARKS, GUNPORTS & BELAYING RAILS    */}
-        {/* ============================================================== */}
-        {([-1, 1] as const).map((side) => {
-          const x = side * 4.75;
-          return (
-            <group key={side} position={[x, 0, -2]}>
-              {/* Heavy Sloped Timber Hull Bulwark Wall */}
-              <mesh
-                position={[0, 0.72, 0]}
-                rotation={[0, 0, side * -0.06]}
-                material={hullOakMat}
-                castShadow
-                receiveShadow>
-                <boxGeometry args={[0.46, 1.48, 22]} />
-              </mesh>
-              {/* Molded Dark Oak Cap Rail */}
-              <mesh
-                position={[side * 0.05, 1.5, 0]}
-                material={darkTrimOakMat}
-                castShadow>
-                <boxGeometry args={[0.64, 0.16, 22.3]} />
-              </mesh>
-              {/* Interior Vertical Timber Ribs (Frames) & Iron Straps */}
-              {[-7.2, -4.6, -2.0, 0.6, 3.2, 5.8].map((rz) => (
-                <mesh
-                  key={rz}
-                  position={[-side * 0.24, 0.72, rz]}
-                  material={darkTrimOakMat}
-                  castShadow>
-                  <boxGeometry args={[0.16, 1.42, 0.24]} />
-                </mesh>
-              ))}
-              {/* Recessed Open Gunports with Hinged Wooden Shutters */}
-              {[-1.2, 2.4].map((gz) => (
-                <group key={gz} position={[-side * 0.24, 0.78, gz]}>
-                  <mesh>
-                    <boxGeometry args={[0.08, 0.68, 0.78]} />
-                    <meshBasicMaterial color="#0b1520" />
-                  </mesh>
-                  <mesh position={[0, 0.36, 0]} material={forgedIronMat}>
-                    <boxGeometry args={[0.12, 0.07, 0.86]} />
-                  </mesh>
-                </group>
-              ))}
-              {/* Belaying Pin Rail & Turned Wooden Pins */}
-              <mesh position={[-side * 0.35, 1.08, -3.5]} material={darkTrimOakMat}>
-                <boxGeometry args={[0.18, 0.08, 2.4]} />
-              </mesh>
-              {[-4.3, -3.9, -3.5, -3.1, -2.7].map((pz) => (
-                <mesh
-                  key={pz}
-                  position={[-side * 0.35, 1.18, pz]}
-                  material={hullOakMat}>
-                  <cylinderGeometry args={[0.02, 0.025, 0.28, 8]} />
-                </mesh>
-              ))}
-            </group>
-          );
-        })}
+        <BillowingCanvasSail position={[0, 5.1, MAST_Z + 0.5]} width={10.2} height={2.95} canvasMat={m.sail} phaseOffset={0} />
+        <BillowingCanvasSail position={[0, 9.3, MAST_Z + 0.45]} width={7.6} height={2.5} canvasMat={m.sail} phaseOffset={1.3} />
+        <StreamingFlag position={[0.04, QUARTER_Y + 4.75, CABIN_Z - 5.8]} width={2.2} height={1.45} material={m.flag} />
+        <StreamingFlag position={[0.1, 13.1, MAST_Z]} width={2.6} height={0.5} material={m.pennant} />
 
-        {/* ============================================================== */}
-        {/* SCULPTED BRONZE NAVAL CANNONS ON STEPPED OAK CARRIAGES         */}
-        {/* ============================================================== */}
-        {([-1, 1] as const).map((side) =>
-          [-3.15, 0.45].map((cz) => (
-            <group
-              key={`${side}-${cz}`}
-              position={[side * 3.45, 0.0, cz]}
-              rotation={[0, side > 0 ? 0.08 : -0.08, 0]}>
-              {/* Tapered Lathe Bronze Naval Cannon Barrel pointing outboard */}
-              <mesh
-                geometry={shipGeos.cannonBarrelGeo}
-                material={bronzeCannonMat}
-                position={[side * 0.1, 0.62, 0]}
-                rotation={[0, 0, side > 0 ? -Math.PI / 2 : Math.PI / 2]}
-                castShadow
-              />
-              {/* Stepped Oak Naval Gun Carriage Cheeks */}
-              {[-0.24, 0.24].map((offsetZ) => (
-                <group key={offsetZ} position={[0, 0.28, offsetZ]}>
-                  <mesh material={hullOakMat} castShadow>
-                    <boxGeometry args={[1.05, 0.34, 0.1]} />
-                  </mesh>
-                  <mesh position={[-side * 0.14, 0.2, 0]} material={hullOakMat} castShadow>
-                    <boxGeometry args={[0.68, 0.16, 0.1]} />
-                  </mesh>
-                </group>
-              ))}
-              {/* Four Wooden Naval Carriage Wheels (Trucks) */}
-              {[-0.34, 0.34].map((wx) =>
-                [-0.31, 0.31].map((wz) => (
-                  <mesh
-                    key={`${wx}-${wz}`}
-                    position={[wx, 0.12, wz]}
-                    rotation={[Math.PI / 2, 0, 0]}
-                    material={darkTrimOakMat}
-                    castShadow>
-                    <cylinderGeometry args={[0.12, 0.12, 0.08, 14]} />
-                  </mesh>
-                )),
-              )}
-              {/* Heavy Hemp Breeching Rope Tackle */}
-              <mesh
-                position={[-side * 0.35, 0.56, 0]}
-                rotation={[0, 0, side * 0.4]}
-                material={hempRopeMat}>
-                <torusGeometry args={[0.38, 0.032, 8, 20, Math.PI * 0.9]} />
-              </mesh>
-            </group>
-          )),
-        )}
-
-        {/* Stacked Iron Cannonballs & Coiled Deck Ropes & Oak Cargo Casks */}
+        {/* Lanterns on the cabin front and stern pilasters */}
+        {[-2.72, 2.72].map((x) => (
+          <group key={x} position={[x, 0, CABIN_Z]} rotation={[0, -Math.PI / 2, 0]}>
+            <HangingAlleyLantern position={[0.1, 1.98, 0]} side={-1} intensity={torchIntensity * 0.62} color={torchColor} g={g} iron={m.gold} />
+          </group>
+        ))}
+        {/* Lanterns on posts at the rail */}
         {([-1, 1] as const).map((side) => (
-          <group key={`props-${side}`}>
-            {/* Pyramid of Iron Cannonballs */}
-            <group position={[side * 3.7, 0.09, -4.8]}>
-              {[
-                [-0.1, 0, -0.1],
-                [0.1, 0, -0.1],
-                [-0.1, 0, 0.1],
-                [0.1, 0, 0.1],
-                [0, 0.15, 0],
-              ].map(([bx, by, bz], idx) => (
-                <mesh
-                  key={idx}
-                  position={[bx, by, bz]}
-                  material={forgedIronMat}
-                  castShadow>
-                  <sphereGeometry args={[0.095, 14, 12]} />
-                </mesh>
-              ))}
-            </group>
-            {/* Coiled Hemp Rope Pile */}
-            <mesh
-              geometry={shipGeos.coiledRopeGeo}
-              material={hempRopeMat}
-              position={[side * 2.75, 0.01, -5.6]}
-              castShadow
-            />
-            {/* Iron-Banded Oak Cargo Cask */}
-            <group position={[side * 3.45, 0, -6.5]}>
-              <mesh geometry={shipGeos.barrelGeo} material={hullOakMat} castShadow receiveShadow />
-              {[0.24, 0.54, 0.84].map((by) => (
-                <mesh
-                  key={by}
-                  position={[0, by, 0]}
-                  rotation={[Math.PI / 2, 0, 0]}
-                  material={forgedIronMat}>
-                  <torusGeometry args={[by === 0.54 ? 0.425 : 0.39, 0.018, 10, 22]} />
-                </mesh>
-              ))}
-            </group>
+          <group key={side}>
+            <mesh position={[side * (SIDE_X + 0.05), 1.95, -3.75]} material={m.dark} castShadow>
+              <boxGeometry args={[0.1, 1.2, 0.1]} />
+            </mesh>
+            <HangingAlleyLantern position={[side * (SIDE_X + 0.02), 2.4, -3.75]} side={side} intensity={torchIntensity * 0.55} color={torchColor} g={g} iron={m.gold} />
           </group>
         ))}
 
-        {/* ============================================================== */}
-        {/* RAISED QUARTERDECK, STERN CABIN & MULTI-SPOKE CAPTAIN'S WHEEL  */}
-        {/* ============================================================== */}
-        <group position={[0, 0, -9.8]}>
-          {/* Raised Quarterdeck Structure */}
-          <mesh
-            position={[0, 1.25, -0.8]}
-            material={hullOakMat}
-            castShadow
-            receiveShadow>
-            <boxGeometry args={[9.6, 2.5, 5.4]} />
-          </mesh>
-          {/* Quarterdeck Planked Top */}
-          <mesh
-            position={[0, 2.52, -0.8]}
-            material={deckPlankMat}
-            receiveShadow>
-            <boxGeometry args={[9.6, 0.12, 5.4]} />
-          </mesh>
+        {/* Bow lantern behind the player keeps the rival's face and blade lit at night */}
+        {lightingMode === 'midnight' && (
+          <pointLight color="#ffc48a" intensity={9} distance={8} decay={1.5} position={[1.3, 2.7, 1.5]} />
+        )}
 
-          {/* Ornate Quarterdeck Balustrade Rail with Turned Wooden Spindles */}
-          <mesh position={[0, 3.35, 1.75]} material={darkTrimOakMat} castShadow>
-            <boxGeometry args={[9.3, 0.14, 0.2]} />
-          </mesh>
-          {[-4.2, -3.5, -2.8, -2.1, -1.4, -0.7, 0, 0.7, 1.4, 2.1, 2.8, 3.5, 4.2].map(
-            (bx) => (
-              <mesh
-                key={bx}
-                position={[bx, 2.95, 1.75]}
-                material={hullOakMat}
-                castShadow>
-                <cylinderGeometry args={[0.045, 0.055, 0.78, 10]} />
-              </mesh>
-            ),
-          )}
-
-          {/* Flanking Quarterdeck Companionway Stairs */}
-          {([-1, 1] as const).map((side) => (
-            <group key={side} position={[side * 3.65, 0, 2.2]}>
-              {[0, 1, 2, 3, 4, 5].map((step) => (
-                <mesh
-                  key={step}
-                  position={[0, 0.2 + step * 0.4, 0.9 - step * 0.24]}
-                  material={hullOakMat}
-                  castShadow>
-                  <boxGeometry args={[1.25, 0.1, 0.34]} />
-                </mesh>
-              ))}
-            </group>
-          ))}
-
-          {/* Multi-Pane Warm Glowing Captain's Stern Cabin Windows & Doors */}
-          {[-2.1, 0, 2.1].map((wx) => (
-            <group key={wx} position={[wx, 1.4, 1.94]}>
-              <mesh material={darkTrimOakMat}>
-                <boxGeometry args={[1.38, 1.24, 0.14]} />
-              </mesh>
-              <mesh position={[0, 0, 0.08]}>
-                <planeGeometry args={[1.14, 1.0]} />
-                <meshBasicMaterial
-                  color={[2.2, 1.45, 0.45]}
-                  toneMapped={false}
-                />
-              </mesh>
-              {/* Brass Window Mullions */}
-              <mesh position={[0, 0, 0.095]} material={agedBrassMat}>
-                <boxGeometry args={[0.045, 1.02, 0.03]} />
-              </mesh>
-              <mesh position={[0, 0, 0.095]} material={agedBrassMat}>
-                <boxGeometry args={[1.16, 0.045, 0.03]} />
-              </mesh>
-            </group>
-          ))}
-
-          {/* Sculpted Multi-Spoke Wooden Captain's Helm Wheel & Brass Binnacle */}
-          <group position={[0, 2.58, 0.85]}>
-            {/* Helm Pedestal & Compass Binnacle */}
-            <mesh position={[0, 0.55, 0.28]} material={darkTrimOakMat} castShadow>
-              <boxGeometry args={[0.38, 1.1, 0.38]} />
-            </mesh>
-            <mesh position={[0, 1.15, 0.28]} material={agedBrassMat}>
-              <sphereGeometry args={[0.17, 16, 14]} />
-            </mesh>
-            {/* Rotating Multi-Spoke Ship Wheel */}
-            <group ref={wheelRef} position={[0, 1.05, 0.02]}>
-              <mesh material={hullOakMat} castShadow>
-                <torusGeometry args={[0.72, 0.06, 12, 28]} />
-              </mesh>
-              <mesh material={agedBrassMat}>
-                <torusGeometry args={[0.66, 0.02, 10, 28]} />
-              </mesh>
-              <mesh rotation={[Math.PI / 2, 0, 0]} material={agedBrassMat}>
-                <cylinderGeometry args={[0.14, 0.14, 0.18, 16]} />
-              </mesh>
-              {[0, 1, 2, 3, 4, 5, 6, 7].map((s) => (
-                <mesh
-                  key={s}
-                  rotation={[0, 0, (s * Math.PI) / 4]}
-                  material={hullOakMat}
-                  castShadow>
-                  <cylinderGeometry args={[0.026, 0.032, 1.82, 8]} />
-                </mesh>
-              ))}
-            </group>
-          </group>
-
-          {/* Elevated Poop-Deck Stern Gallery Wall & Fluttering Crimson Nautical Pennant */}
-          <mesh position={[0, 3.6, -3.4]} material={darkTrimOakMat} castShadow>
-            <boxGeometry args={[9.4, 2.2, 0.4]} />
-          </mesh>
-          <mesh position={[0, 5.4, -3.3]} material={hullOakMat}>
-            <cylinderGeometry args={[0.04, 0.06, 3.4, 10]} />
-          </mesh>
-          <mesh
-            ref={pennantRef}
-            position={[0.75, 6.45, -3.3]}
-            castShadow>
-            <planeGeometry args={[1.5, 0.58]} />
-            <meshStandardMaterial
-              color="#7f1d1d"
-              roughness={0.85}
-              side={THREE.DoubleSide}
-            />
-          </mesh>
-        </group>
-
-        {/* ============================================================== */}
-        {/* TOWERING RIGGED MAINMAST, CROW'S NEST, RATLINES & BILLOW SAILS */}
-        {/* ============================================================== */}
-        <group position={[0, 0, -5.8]}>
-          {/* Iron-Hooped Tapered Timber Mainmast */}
-          <mesh position={[0, 6.4, 0]} material={hullOakMat} castShadow>
-            <cylinderGeometry args={[0.26, 0.44, 13.0, 18]} />
-          </mesh>
-          {[1.4, 2.8, 4.2, 5.6, 7.6].map((hy) => (
-            <mesh
-              key={hy}
-              position={[0, hy, 0]}
-              rotation={[Math.PI / 2, 0, 0]}
-              material={forgedIronMat}>
-              <torusGeometry args={[0.42 - hy * 0.015, 0.025, 8, 22]} />
-            </mesh>
-          ))}
-
-          {/* Wooden Fighting Top / Crow's Nest Platform */}
-          <mesh position={[0, 8.6, 0]} material={darkTrimOakMat} castShadow>
-            <cylinderGeometry args={[1.25, 0.85, 0.24, 16]} />
-          </mesh>
-          <mesh position={[0, 9.0, 0]} material={darkTrimOakMat}>
-            <cylinderGeometry args={[1.28, 1.28, 0.55, 16, 1, true]} />
-          </mesh>
-
-          {/* Lower Main Yardarm + Real-Time Wind-Billowing Main Course Sail */}
-          <mesh
-            position={[0, 6.65, 0.42]}
-            rotation={[0, 0, Math.PI / 2]}
-            material={darkTrimOakMat}
-            castShadow>
-            <cylinderGeometry args={[0.13, 0.18, 12.2, 12]} />
-          </mesh>
-          <BillowingCanvasSail
-            position={[0, 5.15, 0.48]}
-            width={10.2}
-            height={2.95}
-            canvasMat={sailCanvasMat}
-            phaseOffset={0}
-          />
-
-          {/* Upper Topsail Yardarm + Wind-Billowing Topsail */}
-          <mesh
-            position={[0, 10.6, 0.35]}
-            rotation={[0, 0, Math.PI / 2]}
-            material={darkTrimOakMat}
-            castShadow>
-            <cylinderGeometry args={[0.1, 0.14, 9.2, 10]} />
-          </mesh>
-          <BillowingCanvasSail
-            position={[0, 9.3, 0.4]}
-            width={7.6}
-            height={2.5}
-            canvasMat={sailCanvasMat}
-            phaseOffset={1.3}
-          />
-
-          {/* Diagonal Shroud Cables & Horizontal Ratline Rope Ladders */}
-          {([-1, 1] as const).map((side) => (
-            <group key={side}>
-              {[-0.45, 0, 0.45].map((rz) => (
-                <mesh
-                  key={rz}
-                  position={[side * 2.55, 4.4, rz]}
-                  rotation={[0, 0, side * 0.42]}
-                  material={hempRopeMat}>
-                  <cylinderGeometry args={[0.026, 0.026, 9.8, 6]} />
-                </mesh>
-              ))}
-              {/* Horizontal Ratline Rope Ladder Rungs */}
-              {[1.8, 2.5, 3.2, 3.9, 4.6, 5.3, 6.0, 6.7].map((ry) => {
-                const xAtY = side * (4.35 - (ry / 8.8) * 3.4);
-                return (
-                  <mesh
-                    key={ry}
-                    position={[xAtY, ry, 0]}
-                    rotation={[Math.PI / 2, 0, 0]}
-                    material={hempRopeMat}>
-                    <cylinderGeometry args={[0.015, 0.015, 1.05, 6]} />
-                  </mesh>
-                );
-              })}
-            </group>
-          ))}
-        </group>
-
-        {/* Swaying Ornate Brass Nautical Deck & Stern Lanterns */}
-        <SwayingBrassLantern
-          position={[-4.05, 3.7, -7.85]}
-          intensity={torchIntensity * 1.1}
-          color={torchColor}
-          brassMat={agedBrassMat}
-        />
-        <SwayingBrassLantern
-          position={[4.05, 3.7, -7.85]}
-          intensity={torchIntensity * 1.1}
-          color={torchColor}
-          brassMat={agedBrassMat}
-        />
-        <SwayingBrassLantern
-          position={[-4.35, 2.2, -1.6]}
-          intensity={torchIntensity * 0.85}
-          color={torchColor}
-          brassMat={agedBrassMat}
-        />
-        <SwayingBrassLantern
-          position={[4.35, 2.2, -1.6]}
-          intensity={torchIntensity * 0.85}
-          color={torchColor}
-          brassMat={agedBrassMat}
-        />
-
-        {/* Wind-Whipped Sea Spray Skimming over the Gunwales */}
         <SeaSprayMotes lightingMode={lightingMode} />
-
-        {/* Subtle Sunbeams Slicing Across the Rigging & Deck */}
         <OceanSunShafts lightingMode={lightingMode} />
       </group>
     </group>

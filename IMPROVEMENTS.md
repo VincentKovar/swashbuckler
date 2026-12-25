@@ -137,4 +137,4 @@ The upside-down rapier bell, tangled hilt bars, spring-like arm and blocky hand 
 
 | Issue | Fix | Effort |
 |---|---|---|
-| Bouts 3 to 6 still use the old, simpler art | Rebuild each rival and arena in the Bout 1 style | L |
+| Bouts 4 to 6 still use the old, simpler art | Rebuild each rival and arena in the Bout 1 style | L |

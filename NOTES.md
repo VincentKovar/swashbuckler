@@ -23,10 +23,11 @@ Then open http://localhost:5173.
 - Rapier bell and hilt fixed; arm replaced with a gauntlet.
 - Bout 1 art upgrade (2026-12-23): resculpted Sir Aldric, courtyard, rapier and glove, with Poly Haven textures. The glove and sword also appear in the other bouts.
 - Bout 2 art upgrade (2026-12-25): new Duchess Isolde and Moonlit Alley. Tone mapping, light balance and automatic quality now cover all six arenas.
+- Bout 3 art upgrade (2026-12-25): new Captain Vane and Pirate Ship Deck, with its own light balance for each time of day. No new downloads.
 
 ## Art upgrade
 
-**Status (2026-12-25): in progress.** The Bout 1 look is approved for all bouts. Bouts 1 and 2 are done. Bouts 3 to 6 keep the old rivals and arenas. Style: painterly realism.
+**Status (2026-12-25): in progress.** The Bout 1 look is approved for all bouts. Bouts 1 to 3 are done. Bouts 4 to 6 keep the old rivals and arenas. Style: painterly realism.
 
 ### Where things are
 
@@ -36,9 +37,10 @@ Then open http://localhost:5173.
 | `hands.ts` | Player glove and knight gauntlets |
 | `artMaterials.ts` | `scanned()` for photo textures, `forged()` for metal, and the reflection image |
 | `SirAldricHighPoly.tsx`, `CastleCourtyardHighPoly.tsx` | Armored rival; stone arena. Also exports masonry helpers |
-| `IsoldeHighPoly.tsx`, `MoonlitAlleyHighPoly.tsx` | Rival with a face, hair and cloth; timber and street arena. Best starting point for Vane and Lafcadio |
+| `IsoldeHighPoly.tsx`, `MoonlitAlleyHighPoly.tsx` | Rival with a face, hair and cloth; timber and street arena. Best starting point for Lafcadio |
+| `VaneHighPoly.tsx`, `PirateShipHighPoly.tsx` | Rival with beard, open coat and leather straps; rocking timber deck, rigging, guns, sea and sky |
 | `HighPolyOpponents.tsx`, the other `*HighPoly.tsx` files | Old art still to replace |
-| `Game.tsx` | `COURTYARD_LIGHT`, `ARENA_LIGHT`, `PostEffects`, `QUALITY_LEVELS`, `SlowFrameWatch` |
+| `Game.tsx` | `COURTYARD_LIGHT`, `SHIP_LIGHT`, `ARENA_LIGHT`, `PostEffects`, `QUALITY_LEVELS`, `SlowFrameWatch` |
 | `public/CREDITS.md` | Source and license of every download |
 
 ### Rules
@@ -48,13 +50,14 @@ Then open http://localhost:5173.
 - In fist space the grip runs along +Y, the forearm leaves toward +Z, and the back of the hand faces +X.
 - Merge geometry per material and build it once (see `cached` in the Bout 1 files).
 - Use CC0 downloads only and add each one to `public/CREDITS.md`. The plan was 10 to 25 MB for all six arenas and Bout 1 uses about 10, so reuse textures.
-- The post-processing composer turns off the renderer's tone mapping, so `PostEffects` adds it back. Balance each arena in `ARENA_LIGHT`.
-- Keep moving effects such as rain behind the rival. Streaks near the camera look like a second blade.
+- The post-processing composer turns off the renderer's tone mapping, so `PostEffects` adds it back. Balance each arena in `ARENA_LIGHT`, or give it a table per time of day like `SHIP_LIGHT`.
+- The ship deck must follow `getShipDeckMotion` exactly, with plank tops at y = 0. `Game.tsx` uses it to plant Vane's boots.
+- Keep moving effects such as rain and spray behind the rival. Streaks near the camera look like a second blade.
 
 ### Next steps
 
-1. Play Bout 2 through Phase II and try the gold-target strikes on Isolde; neither has been tested.
-2. Rebuild one rival and arena at a time: Vane, Lafcadio, Kael, Kyron. Remove each rival's old parts from `HighPolyOpponents.tsx` once all are replaced.
+1. Play Bouts 2 and 3 through Phase II and try the gold-target strikes on Isolde and Vane; none of this has been tested.
+2. Rebuild one rival and arena at a time: Lafcadio, Kael, Kyron. Remove each rival's old parts from `HighPolyOpponents.tsx` once all are replaced.
 3. Try it on a real phone.
 
 ### Checking the art
@@ -81,7 +84,7 @@ for (let i = 0; i < 150; i++) {
 times.sort((a, b) => a - b)[60]; // median in ms; 60 fps needs under 16.7
 ```
 
-Measured this way at 1440x900 on the development Mac, the title screen took about 15 ms at full quality, against 8 ms with the old art. Results vary by a few ms, so alternate versions when comparing. The courtyard lowers its own detail when it stays under 45 fps, so check the canvas size first: 1800x1125 is full quality at that window size on a high-density screen.
+Measured this way at 1440x900 on the development Mac, the title screen took about 15 ms at full quality, against 8 ms with the old art. At 1100x800, the ship and the alley both took about 10 ms (2026-12-25). Results vary by a few ms, so alternate versions when comparing. The courtyard lowers its own detail when it stays under 45 fps, so check the canvas size first: 1800x1125 is full quality at that window size on a high-density screen.
 
 ## To revisit
 

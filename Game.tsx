@@ -2806,17 +2806,27 @@ const COURTYARD_LIGHT: Record<LightingMode, ArenaLight> = {
   fog: {reflections: 0.6, fill: 0.3, sun: 0.8, exposure: 1},
 };
 
+/** Open sky, so each hour needs its own balance. */
+const SHIP_LIGHT: Record<LightingMode, ArenaLight> = {
+  noon: {reflections: 1.1, fill: 0.7, sun: 1.25, exposure: 1.15},
+  sunset: {reflections: 1.1, fill: 0.65, sun: 1.15, exposure: 1.05, sunPos: [-10.5, 13.5, 4]},
+  // Moonlight comes round to the side, or the rival and his blade go black
+  midnight: {reflections: 1.3, fill: 1.5, sun: 1.5, exposure: 1.4, sunPos: [9, 14, 4]},
+  fog: {reflections: 1.2, fill: 0.95, sun: 1.2, exposure: 1.3},
+};
+
 /** Light balance for the arenas that use the painted reflection image. */
-const ARENA_LIGHT: Record<Exclude<ArenaType, 'courtyard'>, ArenaLight> = {
+const ARENA_LIGHT: Record<Exclude<ArenaType, 'courtyard' | 'ship'>, ArenaLight> = {
   alley: {reflections: 1.2, fill: 1.05, sun: 1.2, exposure: 1.35},
-  ship: {reflections: 1.2, fill: 0.95, sun: 1.2, exposure: 1.35},
   library: {reflections: 1, fill: 0.7, sun: 1.2, exposure: 1.35},
   cavern: {reflections: 0.8, fill: 0.5, sun: 0.9, exposure: 0.9},
   station: {reflections: 1.3, fill: 1.3, sun: 1.8, exposure: 1.15},
 };
 
 function arenaLight(arena: ArenaType, mode: LightingMode): ArenaLight {
-  return arena === 'courtyard' ? COURTYARD_LIGHT[mode] : ARENA_LIGHT[arena];
+  if (arena === 'courtyard') return COURTYARD_LIGHT[mode];
+  if (arena === 'ship') return SHIP_LIGHT[mode];
+  return ARENA_LIGHT[arena];
 }
 
 /** Detail levels, best first. Slower devices settle further down. */

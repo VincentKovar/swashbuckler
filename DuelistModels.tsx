@@ -11,6 +11,7 @@ import {
   SirAldricHighPolyRig,
 } from './SirAldricHighPoly';
 import type {BodyZone, DuelistProfile} from './types';
+import {VaneHighPolyRig} from './VaneHighPoly';
 
 export {PlayerViewmodel} from './PlayerViewmodel';
 
@@ -145,6 +146,11 @@ export function DuelistOpponent({
           />
         ) : duelist.id === 'isolde' ? (
           <IsoldeHighPolyRig
+            swordArmRef={swordArmRef}
+            jointsRef={knightJointsRef}
+          />
+        ) : duelist.id === 'vane' ? (
+          <VaneHighPolyRig
             swordArmRef={swordArmRef}
             jointsRef={knightJointsRef}
           />

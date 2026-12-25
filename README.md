@@ -34,9 +34,9 @@ Then open http://localhost:5173.
 
 ### Development notes
 
-- **Art status:** Bout 1 (Sir Aldric and the Castle Courtyard) and the player's sword and glove have new, more detailed art. Bouts 2 to 6 still use the earlier rivals and arenas.
+- **Art status:** Bout 1 (Sir Aldric and the Castle Courtyard), Bout 2 (Duchess Isolde and the Moonlit Alley) and the player's sword and glove have new, more detailed art. Bouts 3 to 6 still use the earlier rivals and arenas.
 - **How the art is made:** models are sculpted in code with the tools in `sculpt.ts`. There are no model files. Stone, sand, wood and leather use scanned textures.
-- **Speed:** the courtyard lowers its own detail on slower devices.
+- **Speed:** the game lowers its own detail on slower devices.
 - **Working on the art:** start with [NOTES.md](NOTES.md), which covers the files, rules, next steps and how to measure speed.
 - **Ideas and known issues:** see [IMPROVEMENTS.md](IMPROVEMENTS.md).
 

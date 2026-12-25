@@ -5,6 +5,7 @@ import type {MutableRefObject} from 'react';
 import React, {useEffect, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {HighPolyDuelistRig} from './HighPolyOpponents';
+import {IsoldeHighPolyRig} from './IsoldeHighPoly';
 import {
   type KnightJointRefs,
   SirAldricHighPolyRig,
@@ -139,6 +140,11 @@ export function DuelistOpponent({
       <group ref={torsoRef}>
         {duelist.id === 'aldric' ? (
           <SirAldricHighPolyRig
+            swordArmRef={swordArmRef}
+            jointsRef={knightJointsRef}
+          />
+        ) : duelist.id === 'isolde' ? (
+          <IsoldeHighPolyRig
             swordArmRef={swordArmRef}
             jointsRef={knightJointsRef}
           />

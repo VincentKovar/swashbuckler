@@ -34,11 +34,11 @@ const REAR_ARCHES = [-2.25, 2.25];
 const SIDE_BAYS = [-6.0, -2.5, 1.0];
 const SIDE_COLUMNS = [-7.5, -4.1, -0.7, 2.7];
 
-const block = (w: number, h: number, d: number, r = 0.02) =>
+export const block = (w: number, h: number, d: number, r = 0.02) =>
   new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 3, h / 3, d / 3));
 
 /** Multiplies a geometry's painted shading by a flat tone. */
-function tint(source: THREE.BufferGeometry, tone: number) {
+export function tint(source: THREE.BufferGeometry, tone: number) {
   const geo = normalize(source);
   const c = geo.getAttribute('color');
   for (let i = 0; i < c.count; i++) {
@@ -48,7 +48,7 @@ function tint(source: THREE.BufferGeometry, tone: number) {
 }
 
 /** Darkens masonry near the ground, where damp and dirt collect. */
-function weather(source: THREE.BufferGeometry, uvScale: number) {
+export function weather(source: THREE.BufferGeometry, uvScale: number) {
   const geo = boxUV(source, uvScale);
   const p = geo.getAttribute('position');
   const c = geo.getAttribute('color');
@@ -62,7 +62,7 @@ function weather(source: THREE.BufferGeometry, uvScale: number) {
 }
 
 /** Ring of individually cut arch stones facing +Z. */
-function archStones(radius: number, depth: number, count: number, rng: () => number) {
+export function archStones(radius: number, depth: number, count: number, rng: () => number) {
   const stones: THREE.BufferGeometry[] = [];
   for (let i = 0; i < count; i++) {
     const gap = 0.006;

@@ -128,7 +128,7 @@ function buildArm() {
 let rapierGeometry: ReturnType<typeof buildRapier> | null = null;
 
 /** Swept-hilt rapier, in the grip's local space with the blade along +Y. */
-function buildRapier() {
+export function buildRapier() {
   const shell: LoftOptions = {
     rings: [[0.052, 0.063, 0.063, 0.063], [0.064, 0.0615, 0.0615, 0.0615], [0.081, 0.051, 0.051, 0.051], [0.093, 0.034, 0.034, 0.034], [0.099, 0.013, 0.013, 0.013]],
     nu: 144, nv: 26, thick: 0.0016,

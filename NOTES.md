@@ -22,10 +22,11 @@ Then open http://localhost:5173.
 - Seven-lesson tutorial, including Breath.
 - Rapier bell and hilt fixed; arm replaced with a gauntlet.
 - Bout 1 art upgrade (2026-12-23): resculpted Sir Aldric, courtyard, rapier and glove, with Poly Haven textures. The glove and sword also appear in the other bouts.
+- Bout 2 art upgrade (2026-12-25): new Duchess Isolde and Moonlit Alley. Tone mapping, light balance and automatic quality now cover all six arenas.
 
 ## Art upgrade
 
-**Status (2026-12-23): paused.** Bout 1 is the finished sample. The look has not been approved yet for the other five bouts, which keep the old rivals and arenas. Style: painterly realism.
+**Status (2026-12-25): in progress.** The Bout 1 look is approved for all bouts. Bouts 1 and 2 are done. Bouts 3 to 6 keep the old rivals and arenas. Style: painterly realism.
 
 ### Where things are
 
@@ -34,9 +35,10 @@ Then open http://localhost:5173.
 | `sculpt.ts` | Mesh tools: `loft` (plates, cloth, columns), `sweep` (tubes), `blade`, `sdfMesh` (hands), `merge`, `place`, `mirrorX`, `boxUV` |
 | `hands.ts` | Player glove and knight gauntlets |
 | `artMaterials.ts` | `scanned()` for photo textures, `forged()` for metal, and the reflection image |
-| `SirAldricHighPoly.tsx`, `CastleCourtyardHighPoly.tsx` | Models to copy for the next rival and arena |
+| `SirAldricHighPoly.tsx`, `CastleCourtyardHighPoly.tsx` | Armored rival; stone arena. Also exports masonry helpers |
+| `IsoldeHighPoly.tsx`, `MoonlitAlleyHighPoly.tsx` | Rival with a face, hair and cloth; timber and street arena. Best starting point for Vane and Lafcadio |
 | `HighPolyOpponents.tsx`, the other `*HighPoly.tsx` files | Old art still to replace |
-| `Game.tsx` | `COURTYARD_LIGHT`, `PostEffects`, `QUALITY_LEVELS`, `SlowFrameWatch` |
+| `Game.tsx` | `COURTYARD_LIGHT`, `ARENA_LIGHT`, `PostEffects`, `QUALITY_LEVELS`, `SlowFrameWatch` |
 | `public/CREDITS.md` | Source and license of every download |
 
 ### Rules
@@ -46,14 +48,14 @@ Then open http://localhost:5173.
 - In fist space the grip runs along +Y, the forearm leaves toward +Z, and the back of the hand faces +X.
 - Merge geometry per material and build it once (see `cached` in the Bout 1 files).
 - Use CC0 downloads only and add each one to `public/CREDITS.md`. The plan was 10 to 25 MB for all six arenas and Bout 1 uses about 10, so reuse textures.
-- The post-processing composer turns off the renderer's tone mapping. Each arena needs `ToneMapping` in its effects, or bright areas clip to white. Only the courtyard has it so far.
+- The post-processing composer turns off the renderer's tone mapping, so `PostEffects` adds it back. Balance each arena in `ARENA_LIGHT`.
+- Keep moving effects such as rain behind the rival. Streaks near the camera look like a second blade.
 
 ### Next steps
 
-1. Decide whether the Bout 1 look is right.
-2. Extend `isCourtyard` in `Game.tsx` to the other arenas: tone mapping, light balance, quality levels. Kael's cavern clips worst.
-3. Rebuild one rival and arena at a time.
-4. Try it on a real phone.
+1. Play Bout 2 through Phase II and try the gold-target strikes on Isolde; neither has been tested.
+2. Rebuild one rival and arena at a time: Vane, Lafcadio, Kael, Kyron. Remove each rival's old parts from `HighPolyOpponents.tsx` once all are replaced.
+3. Try it on a real phone.
 
 ### Checking the art
 

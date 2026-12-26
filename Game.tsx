@@ -52,6 +52,7 @@ import type {KnightJointRefs} from './SirAldricHighPoly';
 import type {TouchState} from './TouchControls';
 import {TUTORIAL_STEPS} from './tutorial';
 import type {
+  ArenaType,
   AttackLine,
   BodyZone,
   BoutSummary,
@@ -156,8 +157,7 @@ function Scene({
   const diffProfile = DIFFICULTY_PRESETS[difficulty];
   const isFinalBout = level >= DUELIST_ROSTER.length;
   const profile = LIGHTING_PRESETS[lightingMode];
-  const courtyard =
-    duelist.arenaType === 'courtyard' ? COURTYARD_LIGHT[lightingMode] : null;
+  const light = arenaLight(duelist.arenaType, lightingMode);
 
   const opponentRef = useRef<THREE.Group | null>(null);
   const swordArmRef = useRef<THREE.Group | null>(null);
@@ -368,10 +368,13 @@ function Scene({
         : profile.skyColor;
     scene.background = new THREE.Color(bgHex);
     scene.fog = new THREE.Fog(bgHex, profile.fogNear, profile.fogFar);
-    gl.toneMappingExposure = profile.exposure;
+    gl.toneMappingExposure = profile.exposure * light.exposure;
 
     const envTex = createReflectiveEnvTexture(lightingMode);
     scene.environment = envTex;
+    if (duelist.arenaType !== 'courtyard') {
+      scene.environmentIntensity = light.reflections;
+    }
     let cancelled = false;
     if (duelist.arenaType === 'courtyard') {
       // The painted map stands in until the photographed cloister has loaded.
@@ -379,7 +382,7 @@ function Scene({
         .then((cloister) => {
           if (cancelled) return;
           scene.environment = cloister;
-          scene.environmentIntensity = COURTYARD_LIGHT[lightingMode].reflections;
+          scene.environmentIntensity = light.reflections;
         })
         .catch((err) => console.warn('Courtyard reflections unavailable', err));
     }
@@ -389,7 +392,7 @@ function Scene({
       scene.environmentIntensity = 1;
       envTex.dispose();
     };
-  }, [duelist.arenaType, lightingMode, profile, scene, gl]);
+  }, [duelist.arenaType, lightingMode, profile, light, scene, gl]);
 
   // Responsive portrait camera FOV adaptation (stores responsive base FOV for dynamic lunge punch)
   useEffect(() => {
@@ -2565,16 +2568,16 @@ function Scene({
       {/* Dynamic Arena Lighting Rig */}
       <ambientLight
         color={profile.ambientColor}
-        intensity={profile.ambientIntensity * (courtyard?.fill ?? 1)}
+        intensity={profile.ambientIntensity * light.fill}
       />
       <hemisphereLight
         color={profile.hemiSkyColor}
         groundColor={profile.hemiGroundColor}
-        intensity={profile.hemiIntensity * (courtyard?.fill ?? 1)}
+        intensity={profile.hemiIntensity * light.fill}
       />
       <directionalLight
-        position={courtyard?.sunPos ?? profile.sunPos}
-        intensity={profile.sunIntensity * (courtyard?.sun ?? 1)}
+        position={light.sunPos ?? profile.sunPos}
+        intensity={profile.sunIntensity * light.sun}
         color={profile.sunColor}
         castShadow
         shadow-mapSize={[2048, 2048]}
@@ -2597,9 +2600,11 @@ function Scene({
         isPhase2={gameState.status !== 'START' && isPhase2Visual}
       />
 
-      {/* Atmospheric Dust / Snow Motes (omitted on Alley, Pirate Ship & Orbital Bridge where shooting stars streak in deep space) */}
+      {/* Atmospheric Dust / Snow Motes (omitted on Alley, Pirate Ship, Library, Caverns & Orbital Bridge, which have their own) */}
       {duelist.arenaType !== 'alley' &&
         duelist.arenaType !== 'ship' &&
+        duelist.arenaType !== 'library' &&
+        duelist.arenaType !== 'cavern' &&
         duelist.arenaType !== 'station' && (
           <DustMotes arenaType={duelist.arenaType} lightingMode={lightingMode} />
         )}
@@ -2781,21 +2786,73 @@ class CanvasErrorBoundary extends Component {
   }
 }
 
+interface ArenaLight {
+  /** Strength of the reflection image. */
+  reflections: number;
+  /** Multiplies the preset's ambient and sky light. */
+  fill: number;
+  /** Multiplies the preset's sun or moon. */
+  sun: number;
+  exposure: number;
+  sunPos?: [number, number, number];
+}
+
 /**
  * Courtyard light, balanced for photographed reflections: the cloister image
  * supplies the soft fill, so flat ambient light drops and shadows gain depth.
  */
-const COURTYARD_LIGHT: Record<
-  LightingMode,
-  {reflections: number; fill: number; sun: number; sunPos?: [number, number, number]}
-> = {
-  noon: {reflections: 0.9, fill: 0.2, sun: 1.4},
-  sunset: {reflections: 0.7, fill: 0.16, sun: 1.15, sunPos: [-7.5, 13.5, 6.5]},
-  midnight: {reflections: 0.12, fill: 0.55, sun: 0.9},
-  fog: {reflections: 0.6, fill: 0.3, sun: 0.8},
+const COURTYARD_LIGHT: Record<LightingMode, ArenaLight> = {
+  noon: {reflections: 0.9, fill: 0.2, sun: 1.4, exposure: 1},
+  sunset: {reflections: 0.7, fill: 0.16, sun: 1.15, exposure: 1, sunPos: [-7.5, 13.5, 6.5]},
+  midnight: {reflections: 0.12, fill: 0.55, sun: 0.9, exposure: 1},
+  fog: {reflections: 0.6, fill: 0.3, sun: 0.8, exposure: 1},
 };
 
-/** Courtyard detail levels, best first. Slower devices settle further down. */
+/** Open sky, so each hour needs its own balance. */
+const SHIP_LIGHT: Record<LightingMode, ArenaLight> = {
+  noon: {reflections: 1.1, fill: 0.7, sun: 1.25, exposure: 1.15},
+  sunset: {reflections: 1.1, fill: 0.65, sun: 1.15, exposure: 1.05, sunPos: [-10.5, 13.5, 4]},
+  // Moonlight comes round to the side, or the rival and his blade go black
+  midnight: {reflections: 1.3, fill: 1.5, sun: 1.5, exposure: 1.4, sunPos: [9, 14, 4]},
+  fog: {reflections: 1.2, fill: 0.95, sun: 1.2, exposure: 1.3},
+};
+
+/** Indoors: the key light comes from the front, so the rival's face stays lit. */
+const LIBRARY_LIGHT: Record<LightingMode, ArenaLight> = {
+  noon: {reflections: 0.8, fill: 0.5, sun: 0.75, exposure: 1.15, sunPos: [8, 13, 8]},
+  sunset: {reflections: 0.7, fill: 0.4, sun: 0.65, exposure: 1.15, sunPos: [-8, 11, 7]},
+  midnight: {reflections: 0.8, fill: 0.9, sun: 0.7, exposure: 1.25, sunPos: [8, 13, 7]},
+  fog: {reflections: 0.8, fill: 0.6, sun: 0.7, exposure: 1.2, sunPos: [6, 13, 8]},
+};
+
+/** Snow bounces light everywhere, so fill stays low and the key does the modelling. */
+const CAVERN_LIGHT: Record<LightingMode, ArenaLight> = {
+  noon: {reflections: 0.8, fill: 0.45, sun: 0.75, exposure: 1, sunPos: [8, 13, 8]},
+  sunset: {reflections: 0.7, fill: 0.4, sun: 0.6, exposure: 1, sunPos: [-8, 11, 7]},
+  midnight: {reflections: 0.8, fill: 0.9, sun: 0.8, exposure: 1.15, sunPos: [8, 13, 7]},
+  fog: {reflections: 0.8, fill: 0.5, sun: 0.75, exposure: 1.05, sunPos: [6, 13, 8]},
+};
+
+/** The time of day sets the starlight outside; lamps keep the dark armor readable. */
+const STATION_LIGHT: Record<LightingMode, ArenaLight> = {
+  noon: {reflections: 0.5, fill: 0.22, sun: 0.42, exposure: 1, sunPos: [8, 13, 8]},
+  sunset: {reflections: 0.45, fill: 0.2, sun: 0.4, exposure: 1, sunPos: [-8, 12, 8]},
+  midnight: {reflections: 1.5, fill: 1, sun: 1.1, exposure: 1.15, sunPos: [8, 13, 8]},
+  fog: {reflections: 0.55, fill: 0.28, sun: 0.45, exposure: 1.05, sunPos: [6, 13, 9]},
+};
+
+const ALLEY_LIGHT: ArenaLight = {reflections: 1.2, fill: 1.05, sun: 1.2, exposure: 1.35};
+
+function arenaLight(arena: ArenaType, mode: LightingMode): ArenaLight {
+  if (arena === 'courtyard') return COURTYARD_LIGHT[mode];
+  if (arena === 'ship') return SHIP_LIGHT[mode];
+  if (arena === 'library') return LIBRARY_LIGHT[mode];
+  if (arena === 'cavern') return CAVERN_LIGHT[mode];
+  if (arena === 'station') return STATION_LIGHT[mode];
+  return ALLEY_LIGHT;
+}
+
+/** Detail levels, best first. Slower devices settle further down. */
 const QUALITY_LEVELS: {dpr: number | [number, number]; contactShadows: boolean}[] = [
   {dpr: [1, 1.25], contactShadows: true},
   {dpr: 1, contactShadows: true},
@@ -2831,23 +2888,11 @@ function SlowFrameWatch({level, onSlow}: {level: number; onSlow: () => void}) {
 
 /**
  * Final image treatment. The composer switches off the renderer's own tone
- * mapping, so the cinematic version restores it and adds contact shadows.
+ * mapping, so this restores it. Without it, bright areas clip to white.
  */
-function PostEffects({cinematic, contactShadows}: {cinematic: boolean; contactShadows: boolean}) {
-  if (!cinematic) {
-    return (
-      <EffectComposer key="basic" multisampling={4}>
-        <Bloom
-          luminanceThreshold={1}
-          luminanceSmoothing={0.9}
-          intensity={0.55}
-          mipmapBlur
-        />
-      </EffectComposer>
-    );
-  }
+function PostEffects({contactShadows}: {contactShadows: boolean}) {
   return (
-    <EffectComposer key="cinematic" multisampling={0}>
+    <EffectComposer multisampling={0}>
       {contactShadows ? (
         <N8AO
           aoRadius={0.5}
@@ -2922,15 +2967,8 @@ export function Game({
   const inputRef = useInput(containerRef, {enabled: true, externalInputRef});
   const [webGlAvailable, setWebGlAvailable] = useState(canCreateWebGLContext);
 
-  const shownLevel =
-    gameState.status === 'START' && previewLevel
-      ? previewLevel
-      : tutorial
-        ? 1
-        : (gameState.level ?? 1);
-  const isCourtyard = getDuelistByLevel(shownLevel).arenaType === 'courtyard';
   const [qualityLevel, setQualityLevel] = useState(0);
-  const quality = QUALITY_LEVELS[isCourtyard ? qualityLevel : 0];
+  const quality = QUALITY_LEVELS[qualityLevel];
   const lowerQuality = useCallback(
     () => setQualityLevel((q) => Math.min(q + 1, QUALITY_LEVELS.length - 1)),
     [],
@@ -3006,13 +3044,8 @@ export function Game({
                 />
               </Physics>
 
-              <PostEffects
-                cinematic={isCourtyard}
-                contactShadows={quality.contactShadows}
-              />
-              {isCourtyard && (
-                <SlowFrameWatch level={qualityLevel} onSlow={lowerQuality} />
-              )}
+              <PostEffects contactShadows={quality.contactShadows} />
+              <SlowFrameWatch level={qualityLevel} onSlow={lowerQuality} />
             </Suspense>
           </Canvas>
         </CanvasErrorBoundary>

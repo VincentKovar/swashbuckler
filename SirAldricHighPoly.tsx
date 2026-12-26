@@ -330,8 +330,8 @@ function buildHelmet() {
 }
 
 /** Ostrich plume: seven feathers made of curling barbs. */
-function buildPlume() {
-  const rng = seededRandom(31);
+export function buildPlume(color: Vec3 = [0.5, 0.018, 0.02], seed = 31) {
+  const rng = seededRandom(seed);
   const pos: number[] = [];
   const col: number[] = [];
   const base = new THREE.Color();
@@ -370,7 +370,7 @@ function buildPlume() {
             pos.push(q.x + tangent.x * w, q.y + tangent.y * w, q.z + tangent.z * w);
           }
           for (const g of [u - 1 / 3, u, u - 1 / 3, u - 1 / 3, u, u]) {
-            base.setRGB(0.5, 0.018, 0.02).multiplyScalar(tone * (0.45 + 0.9 * g));
+            base.setRGB(...color).multiplyScalar(tone * (0.45 + 0.9 * g));
             col.push(base.r, base.g, base.b);
           }
           last = next;

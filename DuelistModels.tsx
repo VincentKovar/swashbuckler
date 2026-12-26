@@ -4,12 +4,16 @@ import {useFrame} from '@react-three/fiber';
 import type {MutableRefObject} from 'react';
 import React, {useEffect, useRef, useState} from 'react';
 import * as THREE from 'three';
-import {HighPolyDuelistRig} from './HighPolyOpponents';
+import {IsoldeHighPolyRig} from './IsoldeHighPoly';
+import {KaelHighPolyRig} from './KaelHighPoly';
+import {KyronHighPolyRig} from './KyronHighPoly';
+import {LafcadioHighPolyRig} from './LafcadioHighPoly';
 import {
   type KnightJointRefs,
   SirAldricHighPolyRig,
 } from './SirAldricHighPoly';
 import type {BodyZone, DuelistProfile} from './types';
+import {VaneHighPolyRig} from './VaneHighPoly';
 
 export {PlayerViewmodel} from './PlayerViewmodel';
 
@@ -142,9 +146,29 @@ export function DuelistOpponent({
             swordArmRef={swordArmRef}
             jointsRef={knightJointsRef}
           />
+        ) : duelist.id === 'isolde' ? (
+          <IsoldeHighPolyRig
+            swordArmRef={swordArmRef}
+            jointsRef={knightJointsRef}
+          />
+        ) : duelist.id === 'vane' ? (
+          <VaneHighPolyRig
+            swordArmRef={swordArmRef}
+            jointsRef={knightJointsRef}
+          />
+        ) : duelist.id === 'lafcadio' ? (
+          <LafcadioHighPolyRig
+            swordArmRef={swordArmRef}
+            jointsRef={knightJointsRef}
+          />
+        ) : duelist.id === 'kael' ? (
+          <KaelHighPolyRig
+            swordArmRef={swordArmRef}
+            jointsRef={knightJointsRef}
+            isPhase2={isPhase2}
+          />
         ) : (
-          <HighPolyDuelistRig
-            id={duelist.id}
+          <KyronHighPolyRig
             swordArmRef={swordArmRef}
             jointsRef={knightJointsRef}
             isPhase2={isPhase2}

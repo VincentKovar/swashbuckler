@@ -137,5 +137,4 @@ The upside-down rapier bell, tangled hilt bars, spring-like arm and blocky hand 
 
 | Issue | Fix | Effort |
 |---|---|---|
-| Bouts 2 to 6 still use the old, simpler art | Rebuild each rival and arena in the Bout 1 style | L |
-| Bright areas clip to white outside the courtyard | Extend the courtyard's tone mapping to the other arenas | S |
+| Some rivals' swings pass through their own bodies | Check and adjust every rival's swings | M |

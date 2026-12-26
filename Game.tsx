@@ -2600,10 +2600,11 @@ function Scene({
         isPhase2={gameState.status !== 'START' && isPhase2Visual}
       />
 
-      {/* Atmospheric Dust / Snow Motes (omitted on Alley, Pirate Ship, Library & Orbital Bridge, which have their own) */}
+      {/* Atmospheric Dust / Snow Motes (omitted on Alley, Pirate Ship, Library, Caverns & Orbital Bridge, which have their own) */}
       {duelist.arenaType !== 'alley' &&
         duelist.arenaType !== 'ship' &&
         duelist.arenaType !== 'library' &&
+        duelist.arenaType !== 'cavern' &&
         duelist.arenaType !== 'station' && (
           <DustMotes arenaType={duelist.arenaType} lightingMode={lightingMode} />
         )}
@@ -2824,18 +2825,31 @@ const LIBRARY_LIGHT: Record<LightingMode, ArenaLight> = {
   fog: {reflections: 0.8, fill: 0.6, sun: 0.7, exposure: 1.2, sunPos: [6, 13, 8]},
 };
 
-/** Light balance for the arenas that use the painted reflection image. */
-const ARENA_LIGHT: Record<Exclude<ArenaType, 'courtyard' | 'ship' | 'library'>, ArenaLight> = {
-  alley: {reflections: 1.2, fill: 1.05, sun: 1.2, exposure: 1.35},
-  cavern: {reflections: 0.8, fill: 0.5, sun: 0.9, exposure: 0.9},
-  station: {reflections: 1.3, fill: 1.3, sun: 1.8, exposure: 1.15},
+/** Snow bounces light everywhere, so fill stays low and the key does the modelling. */
+const CAVERN_LIGHT: Record<LightingMode, ArenaLight> = {
+  noon: {reflections: 0.8, fill: 0.45, sun: 0.75, exposure: 1, sunPos: [8, 13, 8]},
+  sunset: {reflections: 0.7, fill: 0.4, sun: 0.6, exposure: 1, sunPos: [-8, 11, 7]},
+  midnight: {reflections: 0.8, fill: 0.9, sun: 0.8, exposure: 1.15, sunPos: [8, 13, 7]},
+  fog: {reflections: 0.8, fill: 0.5, sun: 0.75, exposure: 1.05, sunPos: [6, 13, 8]},
 };
+
+/** The time of day sets the starlight outside; lamps keep the dark armor readable. */
+const STATION_LIGHT: Record<LightingMode, ArenaLight> = {
+  noon: {reflections: 0.5, fill: 0.22, sun: 0.42, exposure: 1, sunPos: [8, 13, 8]},
+  sunset: {reflections: 0.45, fill: 0.2, sun: 0.4, exposure: 1, sunPos: [-8, 12, 8]},
+  midnight: {reflections: 1.5, fill: 1, sun: 1.1, exposure: 1.15, sunPos: [8, 13, 8]},
+  fog: {reflections: 0.55, fill: 0.28, sun: 0.45, exposure: 1.05, sunPos: [6, 13, 9]},
+};
+
+const ALLEY_LIGHT: ArenaLight = {reflections: 1.2, fill: 1.05, sun: 1.2, exposure: 1.35};
 
 function arenaLight(arena: ArenaType, mode: LightingMode): ArenaLight {
   if (arena === 'courtyard') return COURTYARD_LIGHT[mode];
   if (arena === 'ship') return SHIP_LIGHT[mode];
   if (arena === 'library') return LIBRARY_LIGHT[mode];
-  return ARENA_LIGHT[arena];
+  if (arena === 'cavern') return CAVERN_LIGHT[mode];
+  if (arena === 'station') return STATION_LIGHT[mode];
+  return ALLEY_LIGHT;
 }
 
 /** Detail levels, best first. Slower devices settle further down. */

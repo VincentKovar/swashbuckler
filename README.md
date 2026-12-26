@@ -34,7 +34,7 @@ Then open http://localhost:5173.
 
 ### Development notes
 
-- **Art status:** Bout 1 (Sir Aldric and the Castle Courtyard), Bout 2 (Duchess Isolde and the Moonlit Alley), Bout 3 (Captain Vane and the Pirate Ship Deck), Bout 4 (Professor Lafcadio and the Gothic Library) and the player's sword and glove have new, more detailed art. Bouts 5 and 6 still use the earlier rivals and arenas.
+- **Art status:** Bout 1 (Sir Aldric and the Castle Courtyard), Bout 2 (Duchess Isolde and the Moonlit Alley), Bout 3 (Captain Vane and the Pirate Ship Deck), Bout 4 (Professor Lafcadio and the Gothic Library), Bout 5 (Warden Kael and the Icy Caverns), Bout 6 (Cmdr. Kyron and the Orbital Bridge) and the player's swords and glove have new, more detailed art.
 - **How the art is made:** models are sculpted in code with the tools in `sculpt.ts`. There are no model files. Stone, sand, wood and leather use scanned textures.
 - **Speed:** the game lowers its own detail on slower devices.
 - **Working on the art:** start with [NOTES.md](NOTES.md), which covers the files, rules, next steps and how to measure speed.

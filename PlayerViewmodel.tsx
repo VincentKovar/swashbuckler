@@ -4,14 +4,13 @@ import {useFrame, useThree} from '@react-three/fiber';
 import type {MutableRefObject} from 'react';
 import React, {useMemo, useRef} from 'react';
 import * as THREE from 'three';
-import {getSharedAnatomyGeos} from './AnatomicalGeometries';
 import {forged, scanned} from './artMaterials';
 import type {BladeTrackAnchors} from './BladeRibbonTrail';
 import {buildDuelingGlove} from './hands';
+import {PlayerPlasmaRapier} from './KyronHighPoly';
 import {
   getBrocadeVelvetMaps,
   getCarbonExoMaps,
-  getSilverEtchedMaps,
 } from './PbrMaterials';
 import {
   blade,
@@ -207,8 +206,6 @@ export function PlayerViewmodel({
   const wristRef = useRef<THREE.Group>(null);
   const {camera} = useThree();
 
-  const shared = useMemo(() => getSharedAnatomyGeos(), []);
-
   const arm3d = useMemo(() => (armGeometry ??= buildArm()), []);
   const rapier = useMemo(() => (rapierGeometry ??= buildRapier()), []);
 
@@ -222,7 +219,6 @@ export function PlayerViewmodel({
     [],
   );
 
-  const etchedMaps = useMemo(() => getSilverEtchedMaps(), []);
   const fabricMaps = useMemo(() => getBrocadeVelvetMaps(), []);
   const carbonMaps = useMemo(() => getCarbonExoMaps(), []);
 
@@ -261,24 +257,6 @@ export function PlayerViewmodel({
       thread: new THREE.MeshStandardMaterial({color: '#d8bf92', roughness: 0.8}),
     }),
     [],
-  );
-
-  const ornateSteelHiltMat = useMemo(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#dde4ec',
-        map: etchedMaps.map,
-        bumpMap: etchedMaps.bumpMap,
-        bumpScale: 0.016,
-        roughnessMap: etchedMaps.roughnessMap,
-        metalness: 0.96,
-        roughness: 0.18,
-        clearcoat: 0.52,
-        clearcoatRoughness: 0.14,
-        envMapIntensity: 1.85,
-        side: THREE.DoubleSide,
-      }),
-    [etchedMaps],
   );
 
   const curPos = useRef(new THREE.Vector3(...GUARD_POSES.none.armPos));
@@ -466,66 +444,8 @@ export function PlayerViewmodel({
               />
             </group>
           ) : (
-            /* Sculpted High-Poly Ergonomic Titanium Golden-Yellow Plasma Blade */
             <group position={[0, 0.036, -0.062]}>
-              <mesh
-                geometry={shared.plasmaHilt}
-                material={sleeveMat}
-                position={[0, -0.015, 0]}
-              />
-              {[-0.08, -0.035, 0.015].map((ry) => (
-                <mesh
-                  key={ry}
-                  position={[0, ry, 0]}
-                  rotation={[Math.PI / 2, 0, 0]}
-                  material={ornateSteelHiltMat}>
-                  <torusGeometry args={[0.027, 0.0038, 10, 24]} />
-                </mesh>
-              ))}
-              {/* Twin Curved Emitter Shroud Fins */}
-              <mesh
-                geometry={shared.plasmaShroudFin}
-                position={[0, -0.015, 0]}>
-                <meshPhysicalMaterial
-                  color="#eab308"
-                  metalness={0.9}
-                  roughness={0.22}
-                  clearcoat={0.4}
-                />
-              </mesh>
-              <mesh
-                geometry={shared.plasmaShroudFin}
-                position={[0, -0.015, 0]}
-                rotation={[0, Math.PI, 0]}>
-                <meshPhysicalMaterial
-                  color="#eab308"
-                  metalness={0.9}
-                  roughness={0.22}
-                  clearcoat={0.4}
-                />
-              </mesh>
-              {/* Tapered High-Poly Plasma Core & Golden Outer Sheath */}
-              <mesh geometry={shared.plasmaCoreShort} position={[0, 0.095, 0]}>
-                <meshBasicMaterial
-                  color={[2.8, 2.7, 2.1]}
-                  toneMapped={false}
-                />
-              </mesh>
-              <mesh geometry={shared.plasmaOuterShort} position={[0, 0.09, 0]}>
-                <meshBasicMaterial
-                  color={[2.6, 1.9, 0.15]}
-                  transparent
-                  opacity={0.52}
-                  toneMapped={false}
-                />
-              </mesh>
-              <pointLight
-                color="#fde047"
-                intensity={6}
-                distance={4.5}
-                decay={1.8}
-                position={[0, 0.55, 0]}
-              />
+              <PlayerPlasmaRapier />
               {/* World-space Ribbon Trail Anchors (Golden-Yellow Plasma Blade) */}
               <object3D
                 position={[0, 0.12, 0]}

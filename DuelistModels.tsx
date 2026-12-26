@@ -6,6 +6,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {HighPolyDuelistRig} from './HighPolyOpponents';
 import {IsoldeHighPolyRig} from './IsoldeHighPoly';
+import {LafcadioHighPolyRig} from './LafcadioHighPoly';
 import {
   type KnightJointRefs,
   SirAldricHighPolyRig,
@@ -151,6 +152,11 @@ export function DuelistOpponent({
           />
         ) : duelist.id === 'vane' ? (
           <VaneHighPolyRig
+            swordArmRef={swordArmRef}
+            jointsRef={knightJointsRef}
+          />
+        ) : duelist.id === 'lafcadio' ? (
+          <LafcadioHighPolyRig
             swordArmRef={swordArmRef}
             jointsRef={knightJointsRef}
           />

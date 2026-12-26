@@ -2600,9 +2600,10 @@ function Scene({
         isPhase2={gameState.status !== 'START' && isPhase2Visual}
       />
 
-      {/* Atmospheric Dust / Snow Motes (omitted on Alley, Pirate Ship & Orbital Bridge where shooting stars streak in deep space) */}
+      {/* Atmospheric Dust / Snow Motes (omitted on Alley, Pirate Ship, Library & Orbital Bridge, which have their own) */}
       {duelist.arenaType !== 'alley' &&
         duelist.arenaType !== 'ship' &&
+        duelist.arenaType !== 'library' &&
         duelist.arenaType !== 'station' && (
           <DustMotes arenaType={duelist.arenaType} lightingMode={lightingMode} />
         )}
@@ -2815,10 +2816,17 @@ const SHIP_LIGHT: Record<LightingMode, ArenaLight> = {
   fog: {reflections: 1.2, fill: 0.95, sun: 1.2, exposure: 1.3},
 };
 
+/** Indoors: the key light comes from the front, so the rival's face stays lit. */
+const LIBRARY_LIGHT: Record<LightingMode, ArenaLight> = {
+  noon: {reflections: 0.8, fill: 0.5, sun: 0.75, exposure: 1.15, sunPos: [8, 13, 8]},
+  sunset: {reflections: 0.7, fill: 0.4, sun: 0.65, exposure: 1.15, sunPos: [-8, 11, 7]},
+  midnight: {reflections: 0.8, fill: 0.9, sun: 0.7, exposure: 1.25, sunPos: [8, 13, 7]},
+  fog: {reflections: 0.8, fill: 0.6, sun: 0.7, exposure: 1.2, sunPos: [6, 13, 8]},
+};
+
 /** Light balance for the arenas that use the painted reflection image. */
-const ARENA_LIGHT: Record<Exclude<ArenaType, 'courtyard' | 'ship'>, ArenaLight> = {
+const ARENA_LIGHT: Record<Exclude<ArenaType, 'courtyard' | 'ship' | 'library'>, ArenaLight> = {
   alley: {reflections: 1.2, fill: 1.05, sun: 1.2, exposure: 1.35},
-  library: {reflections: 1, fill: 0.7, sun: 1.2, exposure: 1.35},
   cavern: {reflections: 0.8, fill: 0.5, sun: 0.9, exposure: 0.9},
   station: {reflections: 1.3, fill: 1.3, sun: 1.8, exposure: 1.15},
 };
@@ -2826,6 +2834,7 @@ const ARENA_LIGHT: Record<Exclude<ArenaType, 'courtyard' | 'ship'>, ArenaLight> 
 function arenaLight(arena: ArenaType, mode: LightingMode): ArenaLight {
   if (arena === 'courtyard') return COURTYARD_LIGHT[mode];
   if (arena === 'ship') return SHIP_LIGHT[mode];
+  if (arena === 'library') return LIBRARY_LIGHT[mode];
   return ARENA_LIGHT[arena];
 }
 

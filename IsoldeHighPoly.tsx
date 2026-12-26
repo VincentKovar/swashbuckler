@@ -480,7 +480,7 @@ export function getIsoldeGeometry() {
 }
 
 /** Repeating needle-lace pattern; dark areas are cut away. */
-function laceTexture() {
+export function laceTexture() {
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
